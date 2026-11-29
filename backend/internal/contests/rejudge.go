@@ -210,6 +210,9 @@ type RejudgePlan struct {
 	// moving to an earlier or a later attempt. Reopened counts the pairs
 	// that lost their solve and have attempts left to spend.
 	Gainers, Losers, Reopened int
+	// GainingParticipants and LosingParticipants count the registrations
+	// with a gaining or a losing pair; one with both is in both.
+	GainingParticipants, LosingParticipants int
 	// NetPoints is the sum of the changes to the registrations' totals.
 	NetPoints int
 	// Changes has the losers first, the largest loss first, then the gainers.
@@ -690,6 +693,7 @@ func (r *regrade) total(version int64, totals map[uuid.UUID]int) {
 	for _, id := range r.touched {
 		r.plan.NetPoints += totals[id] - r.registrations[id].TotalScore
 	}
+	losing, gaining := map[uuid.UUID]bool{}, map[uuid.UUID]bool{}
 	for i := range r.pairs {
 		c := &r.pairs[i]
 		registration := r.registrations[c.RegistrationID]
@@ -698,10 +702,13 @@ func (r *regrade) total(version int64, totals map[uuid.UUID]int) {
 		switch {
 		case c.outcome < 0:
 			r.plan.Losers++
+			losing[c.RegistrationID] = true
 		case c.outcome > 0:
 			r.plan.Gainers++
+			gaining[c.RegistrationID] = true
 		}
 	}
+	r.plan.LosingParticipants, r.plan.GainingParticipants = len(losing), len(gaining)
 	// Losers, then gainers, then the rest; the larger move of points first.
 	place := func(c rankedChange) int {
 		switch {

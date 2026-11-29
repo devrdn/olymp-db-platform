@@ -272,6 +272,34 @@ func TestRejudgeUnderICPCMovesTheSolveAndAwardsNoPoints(t *testing.T) {
 	}
 }
 
+// The pair counts say how many results move; the participant counts say how
+// many people, one who gains on a question and loses on another counted in
+// both.
+func TestRejudgeCountsTheParticipantsWhoGainAndWhoLose(t *testing.T) {
+	r := newRejudgeRig(t)
+	q1 := r.question(contests.Question{Ord: 1, Points: 10}, "a")
+	q2 := r.question(contests.Question{Ord: 2, Points: 10}, "a")
+	ann, bob, cat := r.participant("ann"), r.participant("bob"), r.participant("cat")
+	r.answer(ann, q1, "a")
+	r.answer(ann, q2, "a")
+	r.answer(bob, q1, "a")
+	r.answer(bob, q2, "b")
+	r.answer(cat, q1, "b")
+	r.answer(cat, q2, "b")
+	r.accept(q1, "b")
+	r.accept(q2, "b")
+
+	plan := r.preview(r.everything())
+
+	if plan.Losers != 3 || plan.Gainers != 3 {
+		t.Fatalf("plan = %+v, want 3 pairs losing and 3 gaining", plan)
+	}
+	if plan.LosingParticipants != 2 || plan.GainingParticipants != 2 {
+		t.Errorf("participants losing %d, gaining %d, want ann and bob losing, bob and cat gaining",
+			plan.LosingParticipants, plan.GainingParticipants)
+	}
+}
+
 // Where the result is decided by when a question was solved, not by points,
 // a solve that moves to a later attempt is a loss and needs confirming, and
 // one that moves to an earlier attempt is a gain.
