@@ -264,6 +264,9 @@ type AnswerData struct {
 	Value         string    `json:"value"`
 	Correct       bool      `json:"correct"`
 	PointsAwarded int       `json:"points_awarded"`
+	// AfterSolve is an attempt a rejudge found to follow its pair's solve:
+	// neither correct nor wrong.
+	AfterSolve bool `json:"after_solve"`
 }
 
 type AuditData struct {

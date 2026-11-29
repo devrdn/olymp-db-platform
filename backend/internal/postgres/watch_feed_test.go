@@ -126,6 +126,29 @@ func TestTheFeedMergesEverySourceInTimeOrder(t *testing.T) {
 	})
 }
 
+// The feed says of each answer whether it came after its pair's solve, which
+// only a rejudge marks.
+func TestTheFeedSaysWhichAnswersCameAfterTheSolve(t *testing.T) {
+	withTx(t, func(ctx context.Context) {
+		f := newWatchFixture(t, ctx)
+		reg, _ := f.participant("answerer")
+		solved := f.answer(reg, f.question, 1, true, f.at(1*time.Minute))
+		later := f.answer(reg, f.question, 2, false, f.at(2*time.Minute))
+		exec(t, ctx, `UPDATE submissions SET after_solve = true WHERE id = $1`, later)
+
+		page := readFeed(t, ctx, monitor.FeedQuery{Contest: f.contest, Limit: monitor.MaxFeedPage,
+			Kinds: []string{monitor.FeedKindAnswer}})
+		afterSolve := map[uuid.UUID]bool{}
+		for _, item := range page.Items {
+			answer := item.Data.(monitor.AnswerData)
+			afterSolve[answer.ID] = answer.AfterSolve
+		}
+		if len(afterSolve) != 2 || afterSolve[solved] || !afterSolve[later] {
+			t.Errorf("after the solve = %v, want only %s", afterSolve, later)
+		}
+	})
+}
+
 // The sources go as one batch and the names in one more read: two round trips
 // per poll whatever the number of sources.
 func TestTheFeedCostsTwoRoundTrips(t *testing.T) {

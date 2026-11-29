@@ -269,7 +269,7 @@ func feedAnswers(q monitor.FeedQuery) feedStatement {
 	// lookup per page row.
 	st := feedStatement{what: "answers", args: a, sql: `
 		SELECT s.id, s.registration_id, s.submitted_at, s.question_id, COALESCE(qu.ord, 0),
-		       s.attempt_no, s.value, s.is_correct, s.points_awarded
+		       s.attempt_no, s.value, s.is_correct, s.points_awarded, s.after_solve
 		FROM (
 		    SELECT s.* FROM submissions s
 		    WHERE ` + scope + bounds + `
@@ -285,7 +285,7 @@ func feedAnswers(q monitor.FeedQuery) feedStatement {
 			data monitor.AnswerData
 		)
 		if err := row.Scan(&data.ID, &item.Registration, &item.At, &data.QuestionID, &data.QuestionOrd,
-			&data.AttemptNo, &data.Value, &data.Correct, &data.PointsAwarded); err != nil {
+			&data.AttemptNo, &data.Value, &data.Correct, &data.PointsAwarded, &data.AfterSolve); err != nil {
 			return item, fmt.Errorf("scan a feed answer: %w", err)
 		}
 		item.Source, item.ID, item.Kind, item.Data = monitor.SourceAnswer, data.ID.String(), monitor.FeedKindAnswer, data

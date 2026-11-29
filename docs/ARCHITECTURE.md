@@ -4096,6 +4096,12 @@ query (`lag()` over the attempts and a `LATERAL` for each); the lower bound is
 given as `executed_at >= COALESCE(previous, '-infinity')` so that both bounds
 are index conditions rather than filters.
 
+**An answer in the feed and in a participant's attempts carries
+`after_solve`** beside `correct`: an attempt a rejudge found to follow the
+pair's solving one (section 6.1.1), kept with its value and neither correct
+nor wrong. The participant's own report (section 9.5) reads the same attempts
+and carries it too.
+
 **The participant table reads counters the journals maintain themselves**
 (migration 000037), behind a three-second per-contest cache with
 single-flight. It used to be one aggregating query: the registrations first,

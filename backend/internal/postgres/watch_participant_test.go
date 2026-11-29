@@ -140,6 +140,27 @@ func TestWatchAnswersCarryEachQuestionsPointsAndBonusFlag(t *testing.T) {
 	})
 }
 
+// A rejudge keeps the attempts after a pair's solve and marks them, neither
+// right nor wrong; the history says which they are.
+func TestWatchAnswersSayWhichAttemptsCameAfterTheSolve(t *testing.T) {
+	withTx(t, func(ctx context.Context) {
+		f := newWatchFixture(t, ctx)
+		reg, _ := f.participant("answerer")
+		f.answer(reg, f.question, 1, true, f.at(1*time.Minute))
+		later := f.answer(reg, f.question, 2, false, f.at(2*time.Minute))
+		exec(t, ctx, `UPDATE submissions SET after_solve = true WHERE id = $1`, later)
+
+		answers, err := NewWatch(testPool).Answers(ctx, f.contest, reg, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		attempts := answers.Questions[0].Attempts
+		if len(attempts) != 2 || attempts[0].AfterSolve || !attempts[1].AfterSolve {
+			t.Errorf("attempts = %+v, want only the second after the solve", attempts)
+		}
+	})
+}
+
 func TestWatchAnswersCarryTheQueriesThatLedToThem(t *testing.T) {
 	withTx(t, func(ctx context.Context) {
 		f := newWatchFixture(t, ctx)
