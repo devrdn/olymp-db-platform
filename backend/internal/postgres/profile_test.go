@@ -272,8 +272,8 @@ func TestProfileEnrolmentsCarryTheBonusTotalTheTableAndTheRosterAgreeWith(t *tes
 			INSERT INTO submissions (registration_id, question_id, attempt_no, value, is_correct, points_awarded, submitted_at)
 			VALUES ($1, $2, 2, 'v2', true, 7, $3), ($1, $4, 1, 'v1', true, 0, $5)`,
 			mine, regular, f.base.Add(10*time.Minute), bonus, f.base.Add(20*time.Minute))
-		if err := NewRegistrations(testPool).RefreshScore(ctx, mine); err != nil {
-			t.Fatalf("RefreshScore() = %v", err)
+		if err := NewRegistrations(testPool).RefreshScores(ctx, []uuid.UUID{mine}); err != nil {
+			t.Fatalf("RefreshScores() = %v", err)
 		}
 
 		rows, err := NewProfile(testPool).Enrolments(ctx, f.user, 10)

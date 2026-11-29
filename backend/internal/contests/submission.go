@@ -277,7 +277,7 @@ func penaltyAmount(q Question, c Contest) int {
 // awardablePoints is the face value Insert computes points_awarded from:
 // q.Points, except under ICPC, where questions carry no points and every
 // submission writes zero, and for a bonus, whose points are what it can take
-// off the penalty and are counted where the total is (RefreshScore). The
+// off the penalty and are counted where the total is (RefreshScores). The
 // configured points are kept, unapplied, in case the scoring mode changes back.
 func awardablePoints(q Question, c Contest) int {
 	if c.Scoring == ScoringICPC || q.IsBonus {
@@ -338,7 +338,7 @@ func (s *Service) submitOnce(ctx context.Context, cmd SubmitCommand, registratio
 		}
 		// Refreshed even when the penalty consumed the face value: the penalty
 		// points it adds may be what a solved bonus was waiting to remove.
-		return s.registrations.RefreshScore(ctx, registrationID)
+		return s.registrations.RefreshScores(ctx, []uuid.UUID{registrationID})
 	})
 	return result, q, err
 }

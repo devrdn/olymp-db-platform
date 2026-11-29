@@ -39,7 +39,7 @@ func (r *Leaderboard) querier(ctx context.Context) storage.Querier {
 // appended to every aggregate, so Standings can run the same total as a
 // window.
 //
-// Registrations.RefreshScore, Standings and Profile all read it, so
+// Registrations.RefreshScores, Standings and Profile all read it, so
 // total_score, the table and the profile cannot disagree.
 //
 // It reads q.points and q.is_bonus as they are now against points_awarded

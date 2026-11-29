@@ -925,7 +925,7 @@ type Registrations struct {
 	// OnLock runs inside Lock once the registration is found, standing in for
 	// a writer that committed while the caller waited for the lock.
 	OnLock func(registrationID uuid.UUID)
-	// Scores is what RefreshScore recounts from; the fixture wires it.
+	// Scores is what RefreshScores recounts from; the fixture wires it.
 	Scores *Scores
 }
 
@@ -1139,10 +1139,13 @@ func (r *Registrations) finishActive(contestID uuid.UUID, now time.Time, stamp b
 // Lock refuses outside a unit of work and reports an absent registration, as
 // the real one does. There is nothing to hold: the fake runs one caller at a
 // time, so a test that needs a concurrent writer sets OnLock, which runs on
-// each call to Lock but not on RefreshScore's own hold of the same lock.
+// each call to Lock.
 func (r *Registrations) Lock(ctx context.Context, registrationID uuid.UUID) error {
-	if err := r.hold(ctx, registrationID); err != nil {
-		return err
+	if !inTx(ctx) {
+		return errors.New("locking a registration must run inside a transaction")
+	}
+	if _, ok := r.byID[registrationID]; !ok {
+		return contests.ErrParticipantNotFound
 	}
 	if r.OnLock != nil {
 		r.OnLock(registrationID)
@@ -1150,28 +1153,21 @@ func (r *Registrations) Lock(ctx context.Context, registrationID uuid.UUID) erro
 	return nil
 }
 
-func (r *Registrations) hold(ctx context.Context, registrationID uuid.UUID) error {
+// RefreshScores mirrors the real recount from the stores Scores reads. It
+// refuses outside a unit of work, where the caller could not hold the locks.
+func (r *Registrations) RefreshScores(ctx context.Context, ids []uuid.UUID) error {
 	if !inTx(ctx) {
-		return errors.New("locking a registration must run inside a transaction")
+		return errors.New("recounting a score must run inside a transaction")
 	}
-	if _, ok := r.byID[registrationID]; !ok {
-		return contests.ErrParticipantNotFound
-	}
-	return nil
-}
-
-// RefreshScore mirrors the real recount from the stores Scores reads. It
-// refuses outside a unit of work, where the real one could not hold its lock.
-func (r *Registrations) RefreshScore(ctx context.Context, registrationID uuid.UUID) error {
-	if err := r.hold(ctx, registrationID); err != nil {
-		return err
-	}
-	p := r.byID[registrationID]
 	if r.Scores == nil {
 		return errors.New("Registrations.Scores is not wired")
 	}
-	p.TotalScore = r.Scores.Total(registrationID)
-	r.byID[registrationID] = p
+	for _, id := range ids {
+		if p, ok := r.byID[id]; ok {
+			p.TotalScore = r.Scores.Total(id)
+			r.byID[id] = p
+		}
+	}
 	return nil
 }
 

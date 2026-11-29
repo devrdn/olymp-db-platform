@@ -327,10 +327,9 @@ func RejudgeStoreContract(t *testing.T, each func(t *testing.T, run func(context
 			answer(t, ctx, target, ann, regular, "right", true)
 			missed := answer(t, ctx, target, ann, bonus, "missed", false)
 			lost := answer(t, ctx, target, bob, regular, "right", true)
-			for _, id := range []uuid.UUID{ann, bob} {
-				if err := target.Registrations.RefreshScore(ctx, id); err != nil {
-					t.Fatalf("RefreshScore() = %v", err)
-				}
+			locked(t, ctx, target, all(target))
+			if err := target.Registrations.RefreshScores(ctx, []uuid.UUID{ann, bob}); err != nil {
+				t.Fatalf("RefreshScores() = %v", err)
 			}
 			if got := lockedOne(t, ctx, target, ann).TotalScore; got != 7 {
 				t.Fatalf("total before the regrade = %d, want 7 (10 less one 30%% penalty)", got)
@@ -352,14 +351,14 @@ func RejudgeStoreContract(t *testing.T, each func(t *testing.T, run func(context
 
 			write(t, ctx, target, nil, changes...)
 			if got := lockedOne(t, ctx, target, ann).TotalScore; got != 7 {
-				t.Errorf("total after WriteRegrade alone = %d, want it still 7: the recount is RefreshScore's", got)
+				t.Errorf("total after WriteRegrade alone = %d, want it still 7: the recount is RefreshScores'", got)
+			}
+			if err := target.Registrations.RefreshScores(ctx, []uuid.UUID{ann, bob}); err != nil {
+				t.Fatalf("RefreshScores() = %v", err)
 			}
 			for id, want := range foretold {
-				if err := target.Registrations.RefreshScore(ctx, id); err != nil {
-					t.Fatalf("RefreshScore() = %v", err)
-				}
 				if got := lockedOne(t, ctx, target, id).TotalScore; got != want {
-					t.Errorf("RefreshScore wrote %d for %s, TotalsWith foretold %d", got, id, want)
+					t.Errorf("RefreshScores wrote %d for %s, TotalsWith foretold %d", got, id, want)
 				}
 			}
 		})

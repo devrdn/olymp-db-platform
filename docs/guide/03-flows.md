@@ -771,7 +771,7 @@ sequenceDiagram
     S->>DB: lock the registration, read the question again and grade by it
     S->>DB: Submissions.Insert - attempt number, cap, now() before deadline, points minus penalty
     opt correct and worth points
-        S->>DB: RefreshScore - recount the total, in the same transaction
+        S->>DB: RefreshScores - recount the total, in the same transaction
     end
     H-->>W: correct, points_awarded, attempts_remaining, closed
 ```
@@ -804,7 +804,7 @@ sequenceDiagram
   `points_awarded` is floored at zero.
 - A correct answer that can change the score recounts
   `registrations.total_score` in the same transaction
-  (`Registrations.RefreshScore`, `postgres.scoreTotal`): regular points plus
+  (`Registrations.RefreshScores`, `postgres.scoreTotal`): regular points plus
   the bonus credit, capped at the penalty points.
 
 Nothing pushes a leaderboard update. The table is computed on read by

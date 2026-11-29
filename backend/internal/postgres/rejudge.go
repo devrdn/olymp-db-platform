@@ -161,7 +161,7 @@ func arraysOf(changes []contests.RegradedRow) (regradeArrays, error) {
 // reaches another contest's.
 const touchedOf = `(SELECT own.id FROM registrations own WHERE own.id = ANY($1::uuid[]) AND own.contest_id = $2)`
 
-// TotalsWith runs scoreTotal, the one formula RefreshScore writes, over the
+// TotalsWith runs scoreTotal, the one formula RefreshScores writes, over the
 // touched registrations' submissions with the changed rows' grades replaced.
 func (r *Rejudge) TotalsWith(ctx context.Context, contestID uuid.UUID, changes []contests.RegradedRow) (map[uuid.UUID]int, error) {
 	a, err := arraysOf(changes)

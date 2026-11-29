@@ -83,11 +83,12 @@ func TestRegistrationsHonoursTheRepositoryContract(t *testing.T) {
 }
 
 // A recount that starts while another answer's transaction is still open
-// must wait for it and count its answer. Without the lock the recount's
-// snapshot predates that commit, and its write would put back a total missing
-// the answer. (Answers by one registration already queue behind each other on
+// must wait for it and count its answer, which the registration's lock its
+// caller holds makes it do. Without the lock the recount's snapshot predates
+// that commit, and its write would put back a total missing the answer.
+// (Answers by one registration already queue behind each other on
 // registration_activity; the lock does not rely on that trigger.)
-func TestRefreshScoreWaitsForAnAnswerStillBeingWritten(t *testing.T) {
+func TestALockedRecountWaitsForAnAnswerStillBeingWritten(t *testing.T) {
 	if testPool == nil {
 		t.Skip("set CORE_DB_DSN to run the database tests")
 	}
@@ -116,12 +117,18 @@ func TestRefreshScoreWaitsForAnAnswerStillBeingWritten(t *testing.T) {
 
 	repo := NewRegistrations(testPool)
 	uow := storage.NewUnitOfWork(testPool)
+	recount := func(ctx context.Context) error {
+		if err := repo.Lock(ctx, registrationID); err != nil {
+			return err
+		}
+		return repo.RefreshScores(ctx, []uuid.UUID{registrationID})
+	}
 	answered := make(chan struct{})
 	recounted := make(chan error, 1)
 	go func() {
 		<-answered
 		recounted <- uow.Do(context.Background(), func(ctx context.Context) error {
-			return repo.RefreshScore(ctx, registrationID)
+			return recount(ctx)
 		})
 	}()
 	err := uow.Do(context.Background(), func(ctx context.Context) error {
@@ -130,7 +137,7 @@ func TestRefreshScoreWaitsForAnAnswerStillBeingWritten(t *testing.T) {
 			VALUES ($1, $2, 1, 'right', true, 10)`, registrationID, question); err != nil {
 			return err
 		}
-		if err := repo.RefreshScore(ctx, registrationID); err != nil {
+		if err := recount(ctx); err != nil {
 			return err
 		}
 		answering, err := backendPID(ctx)
@@ -180,13 +187,39 @@ func waitForABackendBlockedBy(t *testing.T, blocker int32) error {
 	return fmt.Errorf("no backend ever waited on a lock backend %d holds", blocker)
 }
 
-func TestRefreshScoreRefusesToRunOutsideATransaction(t *testing.T) {
+func TestRefreshScoresRefusesToRunOutsideATransaction(t *testing.T) {
 	if testPool == nil {
 		t.Skip("set CORE_DB_DSN to run the database tests")
 	}
-	if err := NewRegistrations(testPool).RefreshScore(t.Context(), uuid.New()); err == nil {
-		t.Error("RefreshScore() outside a transaction = nil, want a refusal")
+	if err := NewRegistrations(testPool).RefreshScores(t.Context(), []uuid.UUID{uuid.New()}); err == nil {
+		t.Error("RefreshScores() outside a transaction = nil, want a refusal")
 	}
+}
+
+// A total with no answer behind it is zero, not left as it was: the recount
+// reads registrations, so one without submissions is still written.
+func TestRefreshScoresZeroesARegistrationWithNoAnswers(t *testing.T) {
+	withTx(t, func(ctx context.Context) {
+		contest := makeContest(t, ctx, makeUser(t, ctx, "author-recount").ID)
+		registration := makeRegistration(t, ctx, contest, makeUser(t, ctx, "student-recount").ID)
+		exec(t, ctx, `UPDATE registrations SET total_score = 3 WHERE id = $1`, registration)
+
+		repo := NewRegistrations(testPool)
+		if err := repo.Lock(ctx, registration); err != nil {
+			t.Fatalf("Lock() = %v", err)
+		}
+		if err := repo.RefreshScores(ctx, []uuid.UUID{registration}); err != nil {
+			t.Fatalf("RefreshScores() = %v", err)
+		}
+		var total int
+		if err := storage.QuerierFrom(ctx, testPool).QueryRow(ctx,
+			`SELECT total_score FROM registrations WHERE id = $1`, registration).Scan(&total); err != nil {
+			t.Fatalf("read the total: %v", err)
+		}
+		if total != 0 {
+			t.Errorf("total_score = %d, want 0", total)
+		}
+	})
 }
 
 // Racers each use their own connection, outside a rolled-back transaction,

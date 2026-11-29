@@ -82,7 +82,7 @@ type RejudgeStore interface {
 	// lock is bounded: past it, ErrRejudgeBusy.
 	LockRegistrations(ctx context.Context, scope RejudgeScope) ([]RejudgeRegistration, error)
 	// TotalsWith returns, for every registration of the contest that changes
-	// names, the points total RegistrationRepository.RefreshScore would write
+	// names, the points total RegistrationRepository.RefreshScores would write
 	// were changes applied. It writes nothing.
 	TotalsWith(ctx context.Context, contestID uuid.UUID, changes []RegradedRow) (map[uuid.UUID]int, error)
 	// WriteRegrade stores changes and brings the answer counters of the
@@ -92,6 +92,6 @@ type RejudgeStore interface {
 	// is refused. A refusal can come after part of the write: the caller
 	// returns it, so the transaction rolls back, and never commits after it.
 	// Inside a transaction only, with the registrations locked.
-	// It leaves total_score to RegistrationRepository.RefreshScore.
+	// It leaves total_score to RegistrationRepository.RefreshScores.
 	WriteRegrade(ctx context.Context, contestID uuid.UUID, changes []RegradedRow, reached map[uuid.UUID]int) error
 }

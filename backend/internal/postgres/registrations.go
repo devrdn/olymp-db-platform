@@ -350,8 +350,6 @@ func (r *Registrations) Start(ctx context.Context, registrationID uuid.UUID, now
 // connection well inside the pool's statement timeout.
 const registrationLockWait = 3 * time.Second
 
-const lockRegistrationSQL = `SELECT 1 FROM registrations WHERE id = $1 FOR NO KEY UPDATE`
-
 // Lock takes the registration's row lock for the rest of the transaction,
 // waiting at most registrationLockWait.
 func (r *Registrations) Lock(ctx context.Context, registrationID uuid.UUID) error {
@@ -363,7 +361,7 @@ func (r *Registrations) Lock(ctx context.Context, registrationID uuid.UUID) erro
 		func(rows pgx.Rows) error {
 			found = rows.Next()
 			return nil
-		}, lockRegistrationSQL, registrationID)
+		}, `SELECT 1 FROM registrations WHERE id = $1 FOR NO KEY UPDATE`, registrationID)
 	if err != nil {
 		return fmt.Errorf("lock the registration: %w", err)
 	}
@@ -410,33 +408,29 @@ func requireRegistrationTx(ctx context.Context) error {
 	return nil
 }
 
-// RefreshScore sets total_score to scoreTotal over the registration's
-// submissions. The lock is a statement of its own: under READ COMMITTED the
-// recount then takes its snapshot after a concurrent answer's transaction has
-// committed, where folded into one UPDATE it would read the snapshot from
-// before the wait. A recount that changes nothing writes nothing.
-func (r *Registrations) RefreshScore(ctx context.Context, registrationID uuid.UUID) error {
-	if err := requireRegistrationTx(ctx); err != nil {
-		return err
+// RefreshScores is one statement whatever ids holds. Each total is
+// scoreTotal over the registration's submissions, zero for one that has
+// none. A recount that changes nothing writes nothing.
+func (r *Registrations) RefreshScores(ctx context.Context, ids []uuid.UUID) error {
+	if !storage.InTx(ctx) {
+		return errors.New("recounting a score must run inside a transaction")
 	}
-	querier := r.querier(ctx)
-	tag, err := querier.Exec(ctx, lockRegistrationSQL, registrationID)
-	if err != nil {
-		return fmt.Errorf("lock the registration to recount its score: %w", err)
+	if len(ids) == 0 {
+		return nil
 	}
-	if tag.RowsAffected() == 0 {
-		return contests.ErrParticipantNotFound
-	}
-	_, err = querier.Exec(ctx, `
+	_, err := r.querier(ctx).Exec(ctx, `
 		UPDATE registrations r SET total_score = t.points
 		FROM (
-			SELECT (`+scoreTotal("")+`)::int AS points
-			FROM submissions s JOIN questions q ON q.id = s.question_id
-			WHERE s.registration_id = $1
+			SELECT own.id, (`+scoreTotal("")+`)::int AS points
+			FROM registrations own
+			LEFT JOIN submissions s ON s.registration_id = own.id
+			LEFT JOIN questions q ON q.id = s.question_id
+			WHERE own.id = ANY($1::uuid[])
+			GROUP BY own.id
 		) t
-		WHERE r.id = $1 AND r.total_score <> t.points`, registrationID)
+		WHERE r.id = t.id AND r.total_score <> t.points`, ids)
 	if err != nil {
-		return fmt.Errorf("recount the registration's score: %w", err)
+		return fmt.Errorf("recount the registrations' scores: %w", err)
 	}
 	return nil
 }

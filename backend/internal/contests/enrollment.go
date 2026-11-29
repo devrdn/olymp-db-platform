@@ -184,11 +184,14 @@ type RegistrationRepository interface {
 	// this lock is bounded: past it, ErrRegistrationBusy. Later statements of
 	// the transaction are not.
 	Lock(ctx context.Context, registrationID uuid.UUID) error
-	// RefreshScore sets total_score to the points total of the registration's
-	// submissions (§6.1.1), the same total the leaderboard computes. It runs
-	// inside the transaction that wrote the submission, and serialises on the
-	// registration, so two answers landing together each count the other.
-	RefreshScore(ctx context.Context, registrationID uuid.UUID) error
+	// RefreshScores sets total_score of each registration ids names to the
+	// points total of its submissions (§6.1.1), the same total the
+	// leaderboard computes, and skips an id that names none. Inside the
+	// transaction that wrote the submissions only, with every one of the
+	// registrations locked by the caller (Lock, or the rejudge's
+	// LockRegistrations): the lock is what makes two writers landing
+	// together each count the other.
+	RefreshScores(ctx context.Context, ids []uuid.UUID) error
 	// RegisteredWithPermission returns, ordered by login and at most
 	// MaxReportedStaff, the logins of registered participants whose account
 	// currently holds permission. One query; the permission is read through

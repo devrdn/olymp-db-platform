@@ -31,11 +31,11 @@ type RegistrationTarget struct {
 	// Now is the store's clock, which stamps CreatedAt.
 	Now func() time.Time
 	// Answer records one answer under the registration, to a question of its
-	// own in the contest, for RefreshScore to count.
+	// own in the contest, for RefreshScores to count.
 	Answer func(contest, registration uuid.UUID, a ScoredAnswer)
 }
 
-// ScoredAnswer is one answer RefreshScore counts: to a question worth Points,
+// ScoredAnswer is one answer RefreshScores counts: to a question worth Points,
 // a bonus or a regular one, right or wrong, that awarded Awarded.
 type ScoredAnswer struct {
 	Points  int
@@ -361,20 +361,27 @@ func RegistrationRepositoryContract(t *testing.T, each func(t *testing.T, run fu
 		})
 	})
 
-	refresh := func(t *testing.T, ctx context.Context, target RegistrationTarget, registration uuid.UUID) {
+	// refresh recounts as its two callers do: holding each registration's lock.
+	refresh := func(t *testing.T, ctx context.Context, target RegistrationTarget, registrations ...uuid.UUID) {
 		t.Helper()
-		if err := target.Repo.RefreshScore(ctx, registration); err != nil {
-			t.Fatalf("RefreshScore() = %v", err)
+		for _, id := range registrations {
+			if err := target.Repo.Lock(ctx, id); err != nil {
+				t.Fatalf("Lock() = %v", err)
+			}
+		}
+		if err := target.Repo.RefreshScores(ctx, registrations); err != nil {
+			t.Fatalf("RefreshScores() = %v", err)
 		}
 	}
 
 	// §6.1.1: regular points, plus solved bonuses up to the penalty points,
 	// each solved regular question's face value less what it awarded.
-	t.Run("RefreshScore sets the total from that registration's answers only", func(t *testing.T) {
+	t.Run("RefreshScores sets each total from that registration's answers only", func(t *testing.T) {
 		each(t, func(ctx context.Context, target RegistrationTarget) {
 			contest := target.NewContest()
 			scoring := enrol(t, ctx, target, contest, "alice")
 			idle := enrol(t, ctx, target, contest, "bob")
+			second := enrol(t, ctx, target, contest, "carol")
 			for _, a := range []ScoredAnswer{
 				{Points: 10, Correct: true, Awarded: 5},
 				{Points: 8, Correct: true, Awarded: 8},
@@ -385,14 +392,17 @@ func RegistrationRepositoryContract(t *testing.T, each func(t *testing.T, run fu
 				target.Answer(contest, scoring.ID, a)
 			}
 
-			refresh(t, ctx, target, scoring.ID)
-			refresh(t, ctx, target, idle.ID)
+			target.Answer(contest, second.ID, ScoredAnswer{Points: 9, Correct: true, Awarded: 9})
+			refresh(t, ctx, target, scoring.ID, idle.ID, second.ID)
 
 			if got := byUser(t, ctx, target, contest, scoring.UserID).TotalScore; got != 16 {
 				t.Errorf("TotalScore = %d, want 16 (13 awarded + the 3-point bonus, under the 5 penalty points)", got)
 			}
 			if got := byUser(t, ctx, target, contest, idle.UserID).TotalScore; got != 0 {
 				t.Errorf("another participant's TotalScore = %d, want 0", got)
+			}
+			if got := byUser(t, ctx, target, contest, second.UserID).TotalScore; got != 9 {
+				t.Errorf("TotalScore of a second registration recounted in the same call = %d, want 9", got)
 			}
 
 			target.Answer(contest, scoring.ID, ScoredAnswer{Points: 4, Bonus: true, Correct: true})
@@ -403,7 +413,7 @@ func RegistrationRepositoryContract(t *testing.T, each func(t *testing.T, run fu
 		})
 	})
 
-	t.Run("RefreshScore spends bonus credit on a penalty that came after it", func(t *testing.T) {
+	t.Run("RefreshScores spends bonus credit on a penalty that came after it", func(t *testing.T) {
 		each(t, func(ctx context.Context, target RegistrationTarget) {
 			contest := target.NewContest()
 			p := enrol(t, ctx, target, contest, "alice")
@@ -421,9 +431,23 @@ func RegistrationRepositoryContract(t *testing.T, each func(t *testing.T, run fu
 		})
 	})
 
-	t.Run("RefreshScore reports a registration that is not there", func(t *testing.T) {
+	t.Run("RefreshScores skips an identifier that names no registration", func(t *testing.T) {
 		each(t, func(ctx context.Context, target RegistrationTarget) {
-			notFound(t, target.Repo.RefreshScore(ctx, uuid.New()), "RefreshScore():")
+			contest := target.NewContest()
+			p := enrol(t, ctx, target, contest, "alice")
+			target.Answer(contest, p.ID, ScoredAnswer{Points: 10, Correct: true, Awarded: 10})
+			if err := target.Repo.Lock(ctx, p.ID); err != nil {
+				t.Fatalf("Lock() = %v", err)
+			}
+			if err := target.Repo.RefreshScores(ctx, []uuid.UUID{uuid.New(), p.ID}); err != nil {
+				t.Fatalf("RefreshScores() = %v", err)
+			}
+			if got := byUser(t, ctx, target, contest, p.UserID).TotalScore; got != 10 {
+				t.Errorf("TotalScore = %d, want 10: the registration that is there is still recounted", got)
+			}
+			if err := target.Repo.RefreshScores(ctx, nil); err != nil {
+				t.Errorf("RefreshScores(no registration) = %v, want nothing to do", err)
+			}
 		})
 	})
 
