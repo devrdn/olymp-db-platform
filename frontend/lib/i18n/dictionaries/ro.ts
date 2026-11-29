@@ -2450,6 +2450,8 @@ const ro = {
     visibility_needs_invite_only: "O olimpiadă cu autoînscriere este mereu deschisă. Treceți-o mai întâi la înscriere doar pe bază de invitație.",
     not_publishable: "Olimpiada încă nu este gata de publicare.",
     package_too_large: "Olimpiada are mai multe întrebări decât încape într-un pachet de export.",
+    answer_pattern_too_complex:
+      "Acest șablon este prea complex pentru a verifica rapid răspunsurile după el. Simplificați-l (scurtați repetițiile sau restrângeți un interval de caractere definit fără a ține cont de majuscule) sau împărțiți-l în mai multe răspunsuri: fiecare este verificat separat.",
     enrollment_closed: "Înscrierea la această olimpiadă este închisă.",
     already_enrolled: "Sunteți deja înscris la această olimpiadă.",
     participant_started: "Participantul are înregistrări în această olimpiadă și poate fi doar descalificat.",

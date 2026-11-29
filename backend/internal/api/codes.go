@@ -334,6 +334,8 @@ var (
 		"The contest carries more questions than one exported package holds. Refused rather than cut short: a package missing questions is not a smaller contest but one whose answer key no longer matches, and nothing in the file would say so. The message names the limit.")
 	codeStoryNotFound = httpx.NewCode("story_not_found",
 		"The contest has no story yet.")
+	codeAnswerPatternTooComplex = httpx.NewCode("answer_pattern_too_complex",
+		"A regular-expression reference answer compiles to a longer program than one answer may, which bounds how long checking one submitted answer against it takes, or takes too long to compile, which is timed on the server and so depends on its speed. Nothing was saved; simplify the pattern (shorten its repetitions, or narrow a case-insensitive character range) or split it into several answers, each of which is checked on its own. A pattern stored before these bounds is refused the next time its question's answers are saved, changed or not.")
 	codeQuestionNotFound = httpx.NewCode("question_not_found",
 		"No such question in this contest. Also the answer when the question belongs to another contest: that it exists elsewhere is not the caller's business.")
 

@@ -19,7 +19,7 @@ func Errors() []error {
 		ErrStaffCannotParticipate, ErrParticipantCannotBeStaff,
 		ErrAddressNotAllowed, ErrTrustedEmailRequired, ErrTrustedDomainUnset,
 		ErrNotAParticipant, ErrContestNotRunning, ErrContestEnded, ErrParticipantFinished, ErrDeadlinePassed,
-		ErrInvalidContest, ErrGraceNotLonger, ErrInvalidQuestion, ErrInvalidAnswer,
+		ErrInvalidContest, ErrGraceNotLonger, ErrInvalidQuestion, ErrInvalidAnswer, ErrAnswerPatternTooComplex,
 		ErrInvalidPolicy, ErrInvalidRole, ErrUnknownLanguage,
 		ErrRosterTooLarge, ErrQueryTooLong,
 		ErrAnswerTooLong, ErrNotAChoice, ErrQuestionClosed,

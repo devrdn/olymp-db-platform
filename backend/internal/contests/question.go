@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
-	"regexp/syntax"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/devrdn/olymp-db-platform/backend/internal/audit"
@@ -58,6 +57,10 @@ var (
 	ErrQuestionNotFound = errors.New("question not found")
 	ErrInvalidQuestion  = errors.New("question is not valid")
 	ErrInvalidAnswer    = errors.New("reference answer is not valid")
+	// ErrAnswerPatternTooComplex refuses a pattern whose compiled program is
+	// longer than maxAnswerPatternInsts or which takes longer than
+	// maxAnswerPatternCompile to compile.
+	ErrAnswerPatternTooComplex = errors.New("reference answer pattern is too complex")
 )
 
 // Question is one thing a contest asks.
@@ -204,7 +207,8 @@ func (q Question) CorrectChoices() int {
 }
 
 // Validate checks a reference answer. A pattern is compiled here, at
-// authoring time, so it cannot break grading during a running contest.
+// authoring time, so it cannot break grading during a running contest, and
+// what it costs to compile and to match is bounded (checkAnswerPatternCost).
 func (a Answer) Validate() error {
 	if strings.TrimSpace(a.Value) == "" {
 		return fmt.Errorf("%w: the value must not be empty", ErrInvalidAnswer)
@@ -217,25 +221,9 @@ func (a Answer) Validate() error {
 		return fmt.Errorf("%w: unknown match kind %q", ErrInvalidAnswer, a.MatchKind)
 	}
 	if a.MatchKind == MatchRegex {
-		if _, err := compileAnswerPattern(a.Value); err != nil {
-			return fmt.Errorf("%w: %v", ErrInvalidAnswer, err)
-		}
+		return checkAnswerPatternCost(a.Value, time.Now)
 	}
 	return nil
-}
-
-// compileAnswerPattern compiles a regex reference answer anchored to the
-// whole answer. Matched as a substring, one answer listing every candidate
-// would grade correct. Every caller compiles through here.
-//
-// The bare pattern must parse first: otherwise text like "a)|(b" compiles
-// inside the group while escaping it, leaving part unanchored. Inline flags
-// stay scoped to the group.
-func compileAnswerPattern(pattern string) (*regexp.Regexp, error) {
-	if _, err := syntax.Parse(pattern, syntax.Perl); err != nil {
-		return nil, err
-	}
-	return regexp.Compile(`^(?:` + pattern + `)$`)
 }
 
 // validateAnswersFor checks a whole set of reference answers against the

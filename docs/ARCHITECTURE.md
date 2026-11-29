@@ -2912,17 +2912,46 @@ with the address.
 **Reference answers: a regular expression is compiled while it is authored.**
 A pattern that does not compile, discovered mid-olympiad, breaks checking for
 everybody who reached that question, at the one moment when nobody can fix it.
-An answer to a multiple-choice question must name one of its `choice_ids`, or
-an author would create an answer that cannot be submitted and find out at the
-prize-giving. The mirror rule holds the server when an answer arrives: a
-participant's answer to such a question must match one of the `choice_ids`
-exactly, or it is refused with `answer_not_a_choice` before checking and
-before recording, and the attempt is not spent. Without it, a string
-containing several options at once would solve the question without choosing:
-a reference regular expression is not anchored, and the pattern `b` accepts
-`abc` too. `audit_log` receives only the *number* of answers — a journal read
-by administrators must not be a place where the reference answers can be
-glimpsed.
+Nor may it compile to more than 100 instructions (`maxAnswerPatternInsts`) or
+take longer than 2 ms to compile (`maxAnswerPatternCompile`); either is refused
+with `answer_pattern_too_complex`. The first bounds what checking one answer
+costs, which follows the compiled program, not the pattern's length, and is
+paid under the participant's registration lock on every answer and again by a
+rejudge. The second bounds the compile itself. Its cost is the parser's and
+leaves no trace in the program: one case-folded class naming the range
+`B-\x{10FFFF}` 330 times took 1.6 s to compile, into five instructions. So the
+compile is timed when answers are saved, and a pattern is refused when three
+compiles in a row each pass the limit, which keeps one stalled moment from
+refusing anything, or at once when a single compile passes fifty times the
+limit, which no stall explains. The refusal depends on the machine: on an Apple
+M1 Pro the patterns an organiser would write compiled in 12 to 540 µs, and the
+cheapest refused, case-folded ranges over tens of thousands of characters such
+as `(?i)[a-\x{ffff}]`, in 2.9 ms. It depends on the load too, only towards
+refusing: a save refused on a saturated machine passes when sent again, and a
+pattern that compiles close to the limit can refuse a later save of its
+question, since every save times the whole list. Every answer pays that compile
+for each pattern of its question, under its registration's lock. Sixteen
+characters, `(a{0,30}){0,30}b`, compile to nearly two thousand instructions and
+take 4.3 ms per answer. At the bound the costliest patterns found,
+`\p{Cn}*\p{Cn}{94}` and classes mixing categories, took 1.75 ms on a
+1000-character answer of four-byte characters, where Go's matcher leaves its
+backtracker for the slower automaton; on ASCII the worst was 0.6 ms. The
+program is counted from the parse before it is built, a capture, an empty group
+and `x{0}` included, and a pattern that does not parse is invalid, not too
+complex. The count from the parse is a lower bound, so some patterns past the
+bound are still built before they are refused, but none whose program runs to
+the millions of instructions that cost hundreds of megabytes. A pattern stored
+before the bounds is still graded, and is refused the next time its question's
+answers are saved, changed or not. An answer to a multiple-choice question must
+name one of its `choice_ids`, or an author would create an answer that cannot
+be submitted and find out at the prize-giving. The mirror rule holds the server
+when an answer arrives: a participant's answer to such a question must match
+one of the `choice_ids` exactly, or it is refused with `answer_not_a_choice`
+before checking and before recording, and the attempt is not spent. Without it,
+a string containing several options at once would solve the question without
+choosing: a reference regular expression such as `.*b.*` accepts `abc` too.
+`audit_log` receives only the *number* of answers — a journal read by
+administrators must not be a place where the reference answers can be glimpsed.
 
 **Table names in the SQL policy are validated more strictly than PostgreSQL
 requires** (`^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?$`). Those names become

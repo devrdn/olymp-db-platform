@@ -561,6 +561,9 @@ var contestsErrors = joined(errorTable{
 	{err: contests.ErrInvalidContest, status: http.StatusBadRequest, code: codeInvalidRequest},
 	{err: contests.ErrInvalidQuestion, status: http.StatusBadRequest, code: codeInvalidRequest},
 	{err: contests.ErrInvalidAnswer, status: http.StatusBadRequest, code: codeInvalidRequest},
+	// 422: the pattern is valid; what it costs to grade is what is refused.
+	{err: contests.ErrAnswerPatternTooComplex, status: http.StatusUnprocessableEntity, code: codeAnswerPatternTooComplex,
+		message: "This pattern is too complex to check answers against quickly; simplify it or split it into several answers"},
 	{err: contests.ErrInvalidPolicy, status: http.StatusBadRequest, code: codeInvalidRequest},
 	{err: contests.ErrInvalidRole, status: http.StatusBadRequest, code: codeInvalidRequest},
 	{err: contests.ErrUnknownLanguage, status: http.StatusBadRequest, code: codeInvalidRequest},

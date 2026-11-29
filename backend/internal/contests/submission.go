@@ -361,9 +361,10 @@ func (s *Service) submitOnce(ctx context.Context, cmd SubmitCommand, registratio
 // matched against the value with only the ends trimmed; otherwise a stray
 // space or pasted newline would decide right and wrong. Go's regexp is RE2,
 // linear in the value, which maxAnswerRunes bounds, but by a factor the
-// pattern sets: a counted repetition can cost milliseconds a value. One
-// answer being submitted pays that once, under its rate limit; a rejudge,
-// which matches every stored answer, bounds its grading by time.
+// pattern sets, which maxAnswerPatternInsts bounds when a pattern is saved:
+// one stored before that bound can cost milliseconds a value. One answer
+// being submitted pays that once, under its rate limit; a rejudge, which
+// matches every stored answer, bounds its grading by time.
 func answerMatcher(a Answer) (func(value string) bool, error) {
 	switch a.MatchKind {
 	case MatchExact:
@@ -371,7 +372,7 @@ func answerMatcher(a Answer) (func(value string) bool, error) {
 	case MatchExactCI:
 		return func(value string) bool { return strings.EqualFold(value, a.Value) }, nil
 	case MatchRegex:
-		re, err := compileAnswerPattern(a.Value)
+		re, _, err := compileAnswerPattern(a.Value, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -387,9 +388,10 @@ func answerMatcher(a Answer) (func(value string) bool, error) {
 // any of them; several rows per question cover spelling variants. An answer
 // graded when it is made and a stored one a rejudge regrades both go through
 // it. The patterns are compiled here, once for as many values as the caller
-// has, and a caller keeps the grader no longer than one operation: an answer
-// compiles a handful of short patterns in microseconds next to its database
-// round trips, and the reference answers can change between two operations.
+// has, and a caller keeps the grader no longer than one operation: the
+// reference answers can change between two operations. An answer pays the
+// compile each time, which maxAnswerPatternCompile bounds for each pattern
+// saved since that bound.
 //
 // A pattern that fails to compile (Validate already rejects these) counts as
 // no match rather than a 500 for everyone reaching the question. It is logged

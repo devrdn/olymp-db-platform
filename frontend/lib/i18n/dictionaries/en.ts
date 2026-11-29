@@ -2686,6 +2686,8 @@ const en = {
     visibility_needs_invite_only: "A contest with self-registration is always open. Switch it to invite-only first.",
     not_publishable: "The contest is not ready to publish yet.",
     package_too_large: "The contest has more questions than one exported package holds.",
+    answer_pattern_too_complex:
+      "This pattern is too complex to check answers against quickly. Simplify it (shorten its repetitions, or narrow a case-insensitive character range), or split it into several answers: each one is checked on its own.",
     enrollment_closed: "Enrollment for this contest is closed.",
     already_enrolled: "You are already enrolled in this contest.",
     participant_started: "This participant has a record in this contest and can only be disqualified.",

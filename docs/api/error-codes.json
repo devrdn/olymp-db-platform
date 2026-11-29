@@ -26,6 +26,10 @@
       "meaning": "The question is a choice question and the submitted value is not exactly one of its option identifiers. Nothing was recorded and no attempt was used."
     },
     {
+      "code": "answer_pattern_too_complex",
+      "meaning": "A regular-expression reference answer compiles to a longer program than one answer may, which bounds how long checking one submitted answer against it takes, or takes too long to compile, which is timed on the server and so depends on its speed. Nothing was saved; simplify the pattern (shorten its repetitions, or narrow a case-insensitive character range) or split it into several answers, each of which is checked on its own. A pattern stored before these bounds is refused the next time its question's answers are saved, changed or not."
+    },
+    {
       "code": "answer_too_long",
       "meaning": "The submitted answer is longer than this installation accepts. The message names the limit."
     },
