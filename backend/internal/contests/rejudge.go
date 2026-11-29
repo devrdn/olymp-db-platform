@@ -155,9 +155,10 @@ type RejudgeStore interface {
 	// returns them in that order. One with none has nothing to regrade, and
 	// its first answer in scope, given meanwhile, is neither waited for nor
 	// regraded: it is graded by the answers its own transaction read, which
-	// are the ones in force unless they were edited after that read and
-	// before this lock. Inside a transaction only. The wait for each
-	// registration's lock is bounded: past it, ErrRejudgeBusy.
+	// are the ones in force unless SaveAnswers committed after that read and
+	// before this lock; a second rejudge regrades it then. Inside a
+	// transaction only. The wait for each registration's lock is bounded:
+	// past it, ErrRejudgeBusy.
 	LockRegistrations(ctx context.Context, scope RejudgeScope) ([]RejudgeRegistration, error)
 	// Snapshot runs read with every statement of it seeing the database as
 	// of one instant and nothing locked, and returns its error. A statement

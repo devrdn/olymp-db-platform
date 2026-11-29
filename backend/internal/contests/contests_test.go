@@ -89,6 +89,24 @@ func TestContentIsEditableUntilTheContestStarts(t *testing.T) {
 	}
 }
 
+// A missing spelling found while the contest runs, or after it, is what a
+// rejudge exists to apply; an archived contest is a record.
+func TestAnswersStayCorrectableUntilTheContestIsArchived(t *testing.T) {
+	correctable := map[string]bool{
+		contests.StatusDraft:     true,
+		contests.StatusPublished: true,
+		contests.StatusRunning:   true,
+		contests.StatusFinished:  true,
+		contests.StatusArchived:  false,
+	}
+
+	for status, want := range correctable {
+		if got := (contests.Contest{Status: status}).AnswersEditable(); got != want {
+			t.Errorf("AnswersEditable() for %s = %v, want %v", status, got, want)
+		}
+	}
+}
+
 func TestSettingsStayEditableWhileRunning(t *testing.T) {
 	// E.g. extending the window after a power cut, or fixing a network range.
 	if !(contests.Contest{Status: contests.StatusRunning}).SettingsEditable() {

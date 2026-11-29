@@ -807,3 +807,438 @@ func TestSavingAQuestionWithoutTouchingTheAnswersSaysNothingAboutThem(t *testing
 		t.Errorf("actions = %v, want no answer change recorded", f.Audit.Actions())
 	}
 }
+
+// answersCmd corrects q's reference answers to one exact value.
+func answersCmd(q contests.Question, value string) contests.SaveAnswersCommand {
+	return contests.SaveAnswersCommand{
+		ActorID:    uuid.New(),
+		ContestID:  q.ContestID,
+		QuestionID: q.ID,
+		Answers:    []contests.Answer{{MatchKind: contests.MatchExactCI, Value: value}},
+	}
+}
+
+// textQuestion stores a text question accepting "the butler" in a contest in
+// status.
+func textQuestion(f *conteststest.Fixture, status string) contests.Question {
+	c := f.SeedContest(status)
+	return f.Questions.Put(contests.Question{
+		ContestID: c.ID, Ord: 1, Kind: contests.KindText, Points: 5, IsVisible: true,
+		Answers: []contests.Answer{{MatchKind: contests.MatchExactCI, Value: "the butler"}},
+	})
+}
+
+func TestAnswersAreCorrectedWhileTheContestRunsAndOnceItHasFinished(t *testing.T) {
+	ctx := context.Background()
+	for _, status := range []string{contests.StatusRunning, contests.StatusFinished} {
+		t.Run(status, func(t *testing.T) {
+			f := conteststest.NewFixture()
+			q := textQuestion(f, status)
+			before, _ := f.Contests.ByID(ctx, q.ContestID)
+			cmd := answersCmd(q, "the gardener")
+			cmd.Guard = contests.Expect(&before.Version)
+
+			saved, err := f.Service.SaveAnswers(ctx, cmd)
+			if err != nil {
+				t.Fatalf("SaveAnswers() = %v", err)
+			}
+
+			stored, _ := f.Service.Question(ctx, q.ContestID, q.ID)
+			if len(stored.Answers) != 1 || stored.Answers[0].Value != "the gardener" {
+				t.Errorf("stored answers = %+v, want the corrected one", stored.Answers)
+			}
+			if len(saved.Question.Answers) != 1 || saved.Question.Answers[0].Value != "the gardener" {
+				t.Errorf("returned answers = %+v, want the corrected one", saved.Question.Answers)
+			}
+			// A rejudge previewed before the correction is refused at its apply.
+			after, _ := f.Contests.ByID(ctx, q.ContestID)
+			if after.Version == before.Version || cmd.Guard.Stored != after.Version {
+				t.Errorf("version %d → %d, guard stored %d, want it moved and reported", before.Version, after.Version, cmd.Guard.Stored)
+			}
+			if after.Status != status {
+				t.Errorf("status = %s, want %s left alone", after.Status, status)
+			}
+		})
+	}
+}
+
+func TestTheAnswersOfAnArchivedContestCannotBeCorrected(t *testing.T) {
+	ctx := context.Background()
+	f := conteststest.NewFixture()
+	q := textQuestion(f, contests.StatusArchived)
+
+	_, err := f.Service.SaveAnswers(ctx, answersCmd(q, "the gardener"))
+
+	if !errors.Is(err, contests.ErrNotEditable) {
+		t.Fatalf("SaveAnswers() = %v, want ErrNotEditable", err)
+	}
+	if stored, _ := f.Service.Question(ctx, q.ContestID, q.ID); stored.Answers[0].Value != "the butler" {
+		t.Errorf("answers = %+v, want them left alone", stored.Answers)
+	}
+}
+
+func TestACorrectionDecidedAgainstAnOlderVersionIsRefused(t *testing.T) {
+	ctx := context.Background()
+	f := conteststest.NewFixture()
+	q := textQuestion(f, contests.StatusRunning)
+	c, _ := f.Contests.ByID(ctx, q.ContestID)
+	stale := c.Version - 1
+	cmd := answersCmd(q, "the gardener")
+	cmd.Guard = contests.Expect(&stale)
+
+	_, err := f.Service.SaveAnswers(ctx, cmd)
+
+	if !errors.Is(err, contests.ErrContestChanged) {
+		t.Fatalf("SaveAnswers() = %v, want ErrContestChanged", err)
+	}
+	if f.Audit.Recorded(audit.ActionAnswersChange) {
+		t.Errorf("actions = %v, want nothing recorded", f.Audit.Actions())
+	}
+}
+
+func TestCorrectingTheAnswersRecordsWhichQuestionAndHowMany(t *testing.T) {
+	ctx := context.Background()
+	f := conteststest.NewFixture()
+	q := textQuestion(f, contests.StatusRunning)
+	cmd := answersCmd(q, "the gardener")
+	cmd.Answers = append(cmd.Answers, contests.Answer{MatchKind: contests.MatchRegex, Value: "(the )?cook"})
+
+	if _, err := f.Service.SaveAnswers(ctx, cmd); err != nil {
+		t.Fatalf("SaveAnswers() = %v", err)
+	}
+
+	var changes []audit.Entry
+	for _, e := range f.Audit.Entries {
+		if e.Action == audit.ActionAnswersChange {
+			changes = append(changes, e)
+		}
+	}
+	if len(changes) != 1 {
+		t.Fatalf("%d %s entries, want 1: %v", len(changes), audit.ActionAnswersChange, f.Audit.Actions())
+	}
+	payload := changes[0].Payload
+	if payload["question_id"] != q.ID.String() || payload["count"] != 2 {
+		t.Errorf("payload = %v, want the question and the count", payload)
+	}
+	// The trail never holds a reference answer (§9.2).
+	if encoded := fmt.Sprint(payload); strings.Contains(encoded, "gardener") || strings.Contains(encoded, "cook") {
+		t.Errorf("payload = %v, want no answer value in it", payload)
+	}
+	if len(f.Audit.Entries) != 1 {
+		t.Errorf("actions = %v, want the answer change alone: nothing else moved", f.Audit.Actions())
+	}
+}
+
+// Nothing a rejudge reads changed, so nothing is written, the version
+// included, and a preview made before it stays valid.
+func TestSavingTheAnswersUnchangedWritesAndRecordsNothing(t *testing.T) {
+	ctx := context.Background()
+	f := conteststest.NewFixture()
+	q := textQuestion(f, contests.StatusRunning)
+	before, _ := f.Contests.ByID(ctx, q.ContestID)
+	cmd := answersCmd(q, "the butler")
+	cmd.Guard = contests.Expect(&before.Version)
+
+	if _, err := f.Service.SaveAnswers(ctx, cmd); err != nil {
+		t.Fatalf("SaveAnswers() = %v", err)
+	}
+
+	if len(f.Audit.Entries) != 0 {
+		t.Errorf("actions = %v, want none", f.Audit.Actions())
+	}
+	if after, _ := f.Contests.ByID(ctx, q.ContestID); after.Version != before.Version {
+		t.Errorf("version %d → %d, want it left alone", before.Version, after.Version)
+	}
+	if cmd.Guard.Stored != before.Version {
+		t.Errorf("guard stored %d, want the current %d", cmd.Guard.Stored, before.Version)
+	}
+}
+
+// The options are locked with the rest of the question, so an answer must
+// still name one of them.
+func TestACorrectedChoiceAnswerMustStillNameAnOption(t *testing.T) {
+	ctx := context.Background()
+	f := conteststest.NewFixture()
+	c := f.SeedContest(contests.StatusRunning)
+	two := 2
+	q := f.Questions.Put(contests.Question{
+		ContestID: c.ID, Ord: 1, Kind: contests.KindChoice, Points: 5, IsVisible: true, MaxAttempts: &two,
+		ChoiceIDs: []string{"a", "b", "c"},
+		Answers:   []contests.Answer{{MatchKind: contests.MatchExact, Value: "a"}},
+	})
+	cmd := answersCmd(q, "z")
+	cmd.Answers[0].MatchKind = contests.MatchExact
+
+	if _, err := f.Service.SaveAnswers(ctx, cmd); !errors.Is(err, contests.ErrInvalidAnswer) {
+		t.Errorf("SaveAnswers() = %v, want ErrInvalidAnswer", err)
+	}
+}
+
+func TestCorrectedAnswersAreValidatedAsEveryAnswerIs(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		answers []contests.Answer
+		want    error
+	}{
+		"a pattern that does not compile": {[]contests.Answer{{MatchKind: contests.MatchRegex, Value: "the (butler"}}, contests.ErrInvalidAnswer},
+		"a pattern too complex":           {[]contests.Answer{{MatchKind: contests.MatchRegex, Value: "(a{0,30}){0,30}b"}}, contests.ErrAnswerPatternTooComplex},
+		"too many answers": {func() []contests.Answer {
+			answers := make([]contests.Answer, 51)
+			for i := range answers {
+				answers[i] = contests.Answer{MatchKind: contests.MatchExact, Value: fmt.Sprint(i)}
+			}
+			return answers
+		}(), contests.ErrInvalidAnswer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := conteststest.NewFixture()
+			q := textQuestion(f, contests.StatusRunning)
+			cmd := answersCmd(q, "")
+			cmd.Answers = tc.answers
+
+			if _, err := f.Service.SaveAnswers(ctx, cmd); !errors.Is(err, tc.want) {
+				t.Errorf("SaveAnswers() = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAnAnswersCorrectionCannotReachAnotherContestsQuestion(t *testing.T) {
+	ctx := context.Background()
+	f := conteststest.NewFixture()
+	q := textQuestion(f, contests.StatusRunning)
+	other := f.SeedContest(contests.StatusRunning)
+	cmd := answersCmd(q, "the gardener")
+	cmd.ContestID = other.ID
+
+	if _, err := f.Service.SaveAnswers(ctx, cmd); !errors.Is(err, contests.ErrQuestionNotFound) {
+		t.Errorf("SaveAnswers() = %v, want ErrQuestionNotFound", err)
+	}
+}
+
+// After the start the attempt limit is locked, so the publish gate's rule
+// that it stop a participant trying every option is reported, not enforced:
+// enforcing it would refuse the correction.
+func TestACorrectionThatBreaksTheChoiceCapIsSavedAndReported(t *testing.T) {
+	ctx := context.Background()
+	two := 2
+	for name, tc := range map[string]struct {
+		scoring string
+		answers []string
+		want    bool
+	}{
+		// Three options, two correct: one wrong option, two attempts.
+		"broken by a second correct option": {contests.ScoringPoints, []string{"a", "b"}, true},
+		"still held":                        {contests.ScoringPoints, []string{"b"}, false},
+		"under ICPC, which skips the rule":  {contests.ScoringICPC, []string{"a", "b"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := conteststest.NewFixture()
+			c := f.SeedContest(contests.StatusRunning)
+			c.Scoring = tc.scoring
+			f.Contests.Put(c)
+			q := f.Questions.Put(contests.Question{
+				ContestID: c.ID, Ord: 1, Kind: contests.KindChoice, Points: 5, IsVisible: true, MaxAttempts: &two,
+				ChoiceIDs: []string{"a", "b", "c"},
+				Answers:   []contests.Answer{{MatchKind: contests.MatchExact, Value: "a"}},
+			})
+			cmd := answersCmd(q, "")
+			cmd.Answers = nil
+			for _, v := range tc.answers {
+				cmd.Answers = append(cmd.Answers, contests.Answer{MatchKind: contests.MatchExact, Value: v})
+			}
+
+			saved, err := f.Service.SaveAnswers(ctx, cmd)
+			if err != nil {
+				t.Fatalf("SaveAnswers() = %v", err)
+			}
+			if saved.ChoiceCapExceeded != tc.want {
+				t.Errorf("ChoiceCapExceeded = %v, want %v", saved.ChoiceCapExceeded, tc.want)
+			}
+		})
+	}
+}
+
+// The rest of the question stays frozen at the start.
+func TestSavingAWholeQuestionIsStillRefusedOnceTheContestRuns(t *testing.T) {
+	f := conteststest.NewFixture()
+	q := textQuestion(f, contests.StatusRunning)
+
+	save := saveCmd(q.ContestID, q.ID)
+	save.Answers = []contests.Answer{{MatchKind: contests.MatchExactCI, Value: "the gardener"}}
+	if _, err := f.Service.SaveQuestion(context.Background(), save); !errors.Is(err, contests.ErrNotEditable) {
+		t.Errorf("SaveQuestion() = %v, want ErrNotEditable", err)
+	}
+}
+
+// No correction needs zero answers, and after the start no gate would catch
+// a question left with none: every answer to it would grade wrong.
+func TestACorrectionAfterTheStartKeepsAtLeastOneAnswer(t *testing.T) {
+	ctx := context.Background()
+	for _, status := range []string{contests.StatusRunning, contests.StatusFinished} {
+		t.Run(status, func(t *testing.T) {
+			f := conteststest.NewFixture()
+			q := textQuestion(f, status)
+			cmd := answersCmd(q, "")
+			cmd.Answers = nil
+
+			_, err := f.Service.SaveAnswers(ctx, cmd)
+
+			if !errors.Is(err, contests.ErrNoReferenceAnswer) || !errors.Is(err, contests.ErrInvalidAnswer) {
+				t.Fatalf("SaveAnswers() = %v, want ErrNoReferenceAnswer, an ErrInvalidAnswer", err)
+			}
+			if stored, _ := f.Service.Question(ctx, q.ContestID, q.ID); len(stored.Answers) != 1 {
+				t.Errorf("answers = %+v, want them left alone", stored.Answers)
+			}
+		})
+	}
+}
+
+// Before the start the publish gate refuses a question with no answer.
+func TestAnAnswerListMayBeEmptiedBeforeTheStart(t *testing.T) {
+	f := conteststest.NewFixture()
+	q := textQuestion(f, contests.StatusDraft)
+	cmd := answersCmd(q, "")
+	cmd.Answers = nil
+
+	if _, err := f.Service.SaveAnswers(context.Background(), cmd); err != nil {
+		t.Errorf("SaveAnswers() = %v, want nil", err)
+	}
+}
+
+// Answers are stored without an order, so the same set in another order is no
+// change: nothing written, the version left, a previewed rejudge still valid.
+func TestTheStoredAnswersInAnotherOrderAreNoChange(t *testing.T) {
+	ctx := context.Background()
+	f := conteststest.NewFixture()
+	c := f.SeedContest(contests.StatusRunning)
+	stored := []contests.Answer{
+		{MatchKind: contests.MatchExactCI, Value: "the butler"},
+		{MatchKind: contests.MatchExact, Value: "the gardener"},
+	}
+	q := f.Questions.Put(contests.Question{
+		ContestID: c.ID, Ord: 1, Kind: contests.KindText, Points: 5, IsVisible: true, Answers: stored,
+	})
+	before, _ := f.Contests.ByID(ctx, c.ID)
+	cmd := answersCmd(q, "")
+	cmd.Answers = []contests.Answer{stored[1], stored[0]}
+
+	if _, err := f.Service.SaveAnswers(ctx, cmd); err != nil {
+		t.Fatalf("SaveAnswers() = %v", err)
+	}
+
+	if after, _ := f.Contests.ByID(ctx, c.ID); after.Version != before.Version || len(f.Audit.Entries) != 0 {
+		t.Errorf("version %d → %d, actions %v; want nothing written", before.Version, after.Version, f.Audit.Actions())
+	}
+}
+
+func TestSavingAQuestionWithItsAnswersInAnotherOrderSaysNothingAboutThem(t *testing.T) {
+	ctx := context.Background()
+	f := conteststest.NewFixture()
+	c := f.SeedContest(contests.StatusDraft)
+	stored := []contests.Answer{
+		{MatchKind: contests.MatchExactCI, Value: "the butler"},
+		{MatchKind: contests.MatchExact, Value: "the gardener"},
+	}
+	q := f.Questions.Put(contests.Question{
+		ContestID: c.ID, Ord: 1, Kind: contests.KindText, Points: 5, IsVisible: true, Answers: stored,
+	})
+
+	if _, err := f.Service.SaveQuestion(ctx, contests.SaveQuestionCommand{
+		ActorID: uuid.New(), ContestID: c.ID, QuestionID: q.ID,
+		Kind: contests.KindText, Points: 6, Answers: []contests.Answer{stored[1], stored[0]},
+	}); err != nil {
+		t.Fatalf("SaveQuestion() = %v", err)
+	}
+
+	if f.Audit.Recorded(audit.ActionAnswersChange) {
+		t.Errorf("actions = %v, want no answer change recorded", f.Audit.Actions())
+	}
+}
+
+// What can be checked without the contest is checked before its row is
+// locked, so a refused pattern holds up nobody: on an archived contest it is
+// the pattern that is refused, before the status is read.
+func TestACorrectionsAnswersAreCheckedBeforeTheContestIsLocked(t *testing.T) {
+	f := conteststest.NewFixture()
+	q := textQuestion(f, contests.StatusArchived)
+	cmd := answersCmd(q, "")
+	cmd.Answers = []contests.Answer{{MatchKind: contests.MatchRegex, Value: "(a{0,30}){0,30}b"}}
+
+	if _, err := f.Service.SaveAnswers(context.Background(), cmd); !errors.Is(err, contests.ErrAnswerPatternTooComplex) {
+		t.Errorf("SaveAnswers() = %v, want ErrAnswerPatternTooComplex", err)
+	}
+}
+
+// The answer is the question as the next read returns it: the answers in
+// stored order, with their identifiers.
+func TestACorrectionAnswersTheQuestionAsStored(t *testing.T) {
+	ctx := context.Background()
+	f := conteststest.NewFixture()
+	q := textQuestion(f, contests.StatusRunning)
+	cmd := answersCmd(q, "")
+	cmd.Answers = []contests.Answer{
+		{MatchKind: contests.MatchExactCI, Value: "the gardener"},
+		{MatchKind: contests.MatchExact, Value: "the cook"},
+	}
+
+	saved, err := f.Service.SaveAnswers(ctx, cmd)
+	if err != nil {
+		t.Fatalf("SaveAnswers() = %v", err)
+	}
+
+	stored, _ := f.Service.Question(ctx, q.ContestID, q.ID)
+	if len(saved.Question.Answers) != len(stored.Answers) {
+		t.Fatalf("answered %+v, stored %+v", saved.Question.Answers, stored.Answers)
+	}
+	for i, a := range saved.Question.Answers {
+		if a != stored.Answers[i] || a.ID == uuid.Nil {
+			t.Errorf("answer %d = %+v, want %+v as stored, with its identifier", i, a, stored.Answers[i])
+		}
+	}
+}
+
+// As on a correction, a whole question's answers are checked before the
+// contest is locked: on a running contest it is the pattern that is refused.
+func TestAWholeQuestionsAnswersAreCheckedBeforeTheContestIsLocked(t *testing.T) {
+	f := conteststest.NewFixture()
+	q := textQuestion(f, contests.StatusRunning)
+	save := saveCmd(q.ContestID, q.ID)
+	save.Answers = []contests.Answer{{MatchKind: contests.MatchRegex, Value: "(a{0,30}){0,30}b"}}
+
+	if _, err := f.Service.SaveQuestion(context.Background(), save); !errors.Is(err, contests.ErrAnswerPatternTooComplex) {
+		t.Errorf("SaveQuestion() = %v, want ErrAnswerPatternTooComplex", err)
+	}
+}
+
+// As a correction does, a whole-question save answers the question as the
+// next read returns it.
+func TestSavingAQuestionAnswersItAsStored(t *testing.T) {
+	ctx := context.Background()
+	f := conteststest.NewFixture()
+	q := textQuestion(f, contests.StatusDraft)
+	save := saveCmd(q.ContestID, q.ID)
+	save.Texts = map[string]contests.QuestionText{"en": {BodyMD: "Who did it?"}}
+	save.Answers = []contests.Answer{
+		{MatchKind: contests.MatchExactCI, Value: "the gardener"},
+		{MatchKind: contests.MatchExact, Value: "the cook"},
+	}
+
+	saved, err := f.Service.SaveQuestion(ctx, save)
+	if err != nil {
+		t.Fatalf("SaveQuestion() = %v", err)
+	}
+
+	stored, _ := f.Service.Question(ctx, q.ContestID, q.ID)
+	if len(saved.Answers) != len(stored.Answers) {
+		t.Fatalf("answered %+v, stored %+v", saved.Answers, stored.Answers)
+	}
+	for i, a := range saved.Answers {
+		if a != stored.Answers[i] || a.ID == uuid.Nil {
+			t.Errorf("answer %d = %+v, want %+v as stored, with its identifier", i, a, stored.Answers[i])
+		}
+	}
+	if saved.Points != stored.Points || saved.Texts["en"].BodyMD != stored.Texts["en"].BodyMD {
+		t.Errorf("answered %+v, want the question as stored, %+v", saved, stored)
+	}
+}

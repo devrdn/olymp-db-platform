@@ -560,6 +560,10 @@ var contestsErrors = joined(errorTable{
 	{err: contests.ErrGraceNotLonger, status: http.StatusBadRequest, code: codeGraceNotLonger},
 	{err: contests.ErrInvalidContest, status: http.StatusBadRequest, code: codeInvalidRequest},
 	{err: contests.ErrInvalidQuestion, status: http.StatusBadRequest, code: codeInvalidRequest},
+	// Above ErrInvalidAnswer, which it wraps. 422: the list is well formed;
+	// the question's state is what refuses it.
+	{err: contests.ErrNoReferenceAnswer, status: http.StatusUnprocessableEntity, code: codeNoReferenceAnswer,
+		message: "Once the contest has started, a question keeps at least one accepted answer"},
 	{err: contests.ErrInvalidAnswer, status: http.StatusBadRequest, code: codeInvalidRequest},
 	// 422: the pattern is valid; what it costs to grade is what is refused.
 	{err: contests.ErrAnswerPatternTooComplex, status: http.StatusUnprocessableEntity, code: codeAnswerPatternTooComplex,

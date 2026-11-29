@@ -737,7 +737,9 @@ type ContentRows interface {
 
 // BeginContentEdit is the first step of every edit of a contest's content
 // (its story, schema notes, questions, languages, titles, SQL policy and
-// game), inside the edit's unit of work. It locks the row, so two edits of one
+// game), inside the edit's unit of work; a correction of the reference
+// answers alone takes the same steps under a wider status (SaveAnswers,
+// through lockForEdit). It locks the row, so two edits of one
 // contest take turns instead of refusing each other; refuses an edit decided
 // against guard.Expected once the contest has moved past it, with
 // ErrContestChanged (a nil guard expects nothing); refuses a contest whose
@@ -747,6 +749,18 @@ type ContentRows interface {
 // the row at its new version, for the edit's own decisions and any write it
 // conditions on the row.
 func BeginContentEdit(ctx context.Context, rows ContentRows, contestID uuid.UUID, guard *VersionGuard) (Contest, error) {
+	c, err := lockForEdit(ctx, rows, contestID, guard, Contest.ContentEditable)
+	if err != nil {
+		return Contest{}, err
+	}
+	return markContentChanged(ctx, rows, c, guard)
+}
+
+// lockForEdit is BeginContentEdit up to the version's move, with editable
+// deciding which statuses the edit is open in: it locks the row, then checks
+// the guard, then editable, refused with ErrNotEditable. It returns the row as
+// locked.
+func lockForEdit(ctx context.Context, rows ContentRows, contestID uuid.UUID, guard *VersionGuard, editable func(Contest) bool) (Contest, error) {
 	if err := rows.LockContest(ctx, contestID); err != nil {
 		return Contest{}, err
 	}
@@ -757,9 +771,15 @@ func BeginContentEdit(ctx context.Context, rows ContentRows, contestID uuid.UUID
 	if err := guard.check(c); err != nil {
 		return Contest{}, err
 	}
-	if !c.ContentEditable() {
+	if !editable(c) {
 		return Contest{}, fmt.Errorf("%w: it is %s", ErrNotEditable, c.Status)
 	}
+	return c, nil
+}
+
+// markContentChanged moves the version of c, the row lockForEdit returned,
+// and records it in guard.Stored.
+func markContentChanged(ctx context.Context, rows ContentRows, c Contest, guard *VersionGuard) (Contest, error) {
 	written, err := rows.MarkContentChanged(ctx, c)
 	if err != nil {
 		return Contest{}, err

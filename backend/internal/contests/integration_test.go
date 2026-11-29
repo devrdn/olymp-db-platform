@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/devrdn/olymp-db-platform/backend/internal/audit"
@@ -164,6 +165,17 @@ func TestEveryChangeIsRecordedInsideItsTransaction(t *testing.T) {
 			}
 			_, err = f.Service.Submit(ctx, contests.SubmitCommand{
 				Participant: enrolled, Contest: running, QuestionID: questions[0].ID, Value: "the butler",
+			})
+			return err
+		}},
+		{"SaveAnswers", func() error {
+			questions, err := f.Service.Questions(ctx, c.ID)
+			if err != nil {
+				return err
+			}
+			_, err = f.Service.SaveAnswers(ctx, contests.SaveAnswersCommand{
+				ActorID: actor, ContestID: c.ID, QuestionID: questions[0].ID,
+				Answers: append(slices.Clone(questions[0].Answers), contests.Answer{MatchKind: contests.MatchExactCI, Value: "the gardener"}),
 			})
 			return err
 		}},
@@ -359,6 +371,13 @@ func TestEveryContentEditTheGateReadsMovesTheContestVersion(t *testing.T) {
 			_, err := f.Service.SaveQuestion(ctx, contests.SaveQuestionCommand{
 				ActorID: actor, ContestID: c.ID, QuestionID: q.ID, Kind: q.Kind, Points: q.Points + 1,
 				Texts: q.Texts, Answers: q.Answers,
+			})
+			return err
+		},
+		"SaveAnswers": func(f *conteststest.Fixture, c contests.Contest, q contests.Question) error {
+			_, err := f.Service.SaveAnswers(ctx, contests.SaveAnswersCommand{
+				ActorID: actor, ContestID: c.ID, QuestionID: q.ID,
+				Answers: append(slices.Clone(q.Answers), contests.Answer{MatchKind: contests.MatchExact, Value: "another"}),
 			})
 			return err
 		},

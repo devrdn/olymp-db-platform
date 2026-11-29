@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/devrdn/olymp-db-platform/backend/internal/api"
 	"github.com/devrdn/olymp-db-platform/backend/internal/audit"
 	"github.com/devrdn/olymp-db-platform/backend/internal/contests"
 	"github.com/devrdn/olymp-db-platform/backend/internal/rbac"
@@ -571,7 +573,6 @@ func TestTheSupersededQuestionRoutesAreGone(t *testing.T) {
 	}{
 		{http.MethodPatch, questionPath(c.ID, q), http.StatusMethodNotAllowed},
 		{http.MethodPut, questionPath(c.ID, q) + "/texts", http.StatusNotFound},
-		{http.MethodPut, questionPath(c.ID, q) + "/answers", http.StatusNotFound},
 	} {
 		if rec := f.do(call.method, call.path, `{}`); rec.Code != call.want {
 			t.Errorf("%s %s = %d, want %d", call.method, call.path, rec.Code, call.want)
@@ -595,5 +596,174 @@ func TestAQuestionDeleteNamingTheVersionTwiceIsRefused(t *testing.T) {
 	}
 	if questions, _ := f.stores.Questions.List(t.Context(), c.ID); len(questions) != 1 {
 		t.Error("the refused delete removed the question")
+	}
+}
+
+// answersPath is the route that corrects a question's reference answers.
+func answersPath(q contests.Question) string {
+	return questionPath(q.ContestID, q.ID.String()) + "/answers"
+}
+
+// choiceQuestionInto stores, in a contest in status, a choice question of
+// three options, "a" correct, with two attempts: the publish gate's cap.
+func (f *contestFixture) choiceQuestionInto(t *testing.T, status string) contests.Question {
+	t.Helper()
+	c := f.ownedContest(t, status)
+	two := 2
+	return f.stores.Questions.Put(contests.Question{
+		ContestID: c.ID, Ord: 1, Kind: contests.KindChoice, Points: 5, IsVisible: true, MaxAttempts: &two,
+		ChoiceIDs: []string{"a", "b", "c"},
+		Answers:   []contests.Answer{{MatchKind: contests.MatchExact, Value: "a"}},
+	})
+}
+
+func TestCorrectingTheAnswersOfARunningContestAnswersTheQuestion(t *testing.T) {
+	f := newContestFixture(t)
+	q := f.choiceQuestionInto(t, contests.StatusRunning)
+
+	rec := f.do(http.MethodPut, answersPath(q), `{"answers": [{"match_kind": "exact", "value": "b"}]}`)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		ID                string           `json:"id"`
+		Answers           []map[string]any `json:"answers"`
+		ChoiceCapExceeded *bool            `json:"choice_cap_exceeded"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.ID != q.ID.String() || len(got.Answers) != 1 || got.Answers[0]["value"] != "b" {
+		t.Errorf("body = %+v, want the question with its corrected answer", got)
+	}
+	if got.ChoiceCapExceeded == nil || *got.ChoiceCapExceeded {
+		t.Errorf("choice_cap_exceeded = %v, want false, and always present", got.ChoiceCapExceeded)
+	}
+	if rec.Header().Get(api.ContestVersionHeader) == "" {
+		t.Error("no Contest-Version on the answer, want the version the correction left")
+	}
+}
+
+// The attempt limit is locked once the contest runs, so a cap the correction
+// breaks is the editor's warning, not a refusal.
+func TestACorrectionThatBreaksTheChoiceCapSaysSo(t *testing.T) {
+	f := newContestFixture(t)
+	q := f.choiceQuestionInto(t, contests.StatusFinished)
+
+	rec := f.do(http.MethodPut, answersPath(q),
+		`{"answers": [{"match_kind": "exact", "value": "a"}, {"match_kind": "exact", "value": "b"}]}`)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if body := decode(t, rec); body["choice_cap_exceeded"] != true {
+		t.Errorf("choice_cap_exceeded = %v, want true", body["choice_cap_exceeded"])
+	}
+}
+
+func TestTheAnswersOfAnArchivedContestAreNotEditable(t *testing.T) {
+	f := newContestFixture(t)
+	q := f.choiceQuestionInto(t, contests.StatusArchived)
+
+	rec := f.do(http.MethodPut, answersPath(q), `{"answers": [{"match_kind": "exact", "value": "b"}]}`)
+
+	if rec.Code != http.StatusConflict || errorCode(t, rec) != "not_editable" {
+		t.Errorf("status = %d (%s), want 409 not_editable", rec.Code, rec.Body.String())
+	}
+}
+
+func TestACorrectedPatternTooComplexToGradeIsUnprocessable(t *testing.T) {
+	f := newContestFixture(t)
+	c := f.ownedContest(t, contests.StatusRunning)
+	q := f.stores.Questions.Put(contests.Question{
+		ContestID: c.ID, Ord: 1, Kind: contests.KindText, Points: 5, IsVisible: true,
+		Answers: []contests.Answer{{MatchKind: contests.MatchExactCI, Value: "the butler"}},
+	})
+
+	rec := f.do(http.MethodPut, answersPath(q), `{"answers": [{"match_kind": "regex", "value": "(a{0,30}){0,30}b"}]}`)
+
+	if rec.Code != http.StatusUnprocessableEntity || errorCode(t, rec) != "answer_pattern_too_complex" {
+		t.Errorf("status = %d (%s), want 422 answer_pattern_too_complex", rec.Code, rec.Body.String())
+	}
+}
+
+// Saving answers compiles text the caller chose, so both routes that do it
+// spend one budget of the account, before the body is read and whatever the
+// save answers (CLAUDE.md rule 13).
+func TestSavingAnswersIsBudgetedPerAccount(t *testing.T) {
+	f := newContestFixture(t)
+	q := f.choiceQuestionInto(t, contests.StatusRunning)
+
+	var last *httptest.ResponseRecorder
+	for range 61 {
+		// Each of these is refused, as malformed, and counts all the same.
+		last = f.do(http.MethodPut, answersPath(q), `{"answers": `)
+	}
+
+	if last.Code != http.StatusTooManyRequests || errorCode(t, last) != "answers_saved_too_often" ||
+		last.Header().Get("Retry-After") == "" {
+		t.Fatalf("the 61st save: %d %s, want 429 answers_saved_too_often with Retry-After", last.Code, last.Body.String())
+	}
+	whole := f.do(http.MethodPut, questionPath(q.ContestID, q.ID.String()), `{}`)
+	if whole.Code != http.StatusTooManyRequests {
+		t.Errorf("saving the whole question after the budget is spent: %d, want 429", whole.Code)
+	}
+	if rec := f.do(http.MethodGet, questionPath(q.ContestID, q.ID.String()), ""); rec.Code != http.StatusOK {
+		t.Errorf("reading the question after the budget is spent: %d, want 200", rec.Code)
+	}
+}
+
+// An account that may not edit the contest spends nothing: it is refused
+// before the budget, and makes no counter.
+func TestSavingAnswersWithoutThePermissionSpendsNoBudget(t *testing.T) {
+	f := newContestFixture(t)
+	c := f.stores.SeedContest(contests.StatusRunning)
+	q := f.stores.Questions.Put(contests.Question{
+		ContestID: c.ID, Ord: 1, Kind: contests.KindText, Points: 5, IsVisible: true,
+	})
+
+	var last *httptest.ResponseRecorder
+	for range 61 {
+		last = f.do(http.MethodPut, answersPath(q), `{"answers": [{"match_kind": "exact", "value": "b"}]}`)
+	}
+
+	if last.Code != http.StatusForbidden {
+		t.Errorf("the 61st save without the permission: %d, want 403", last.Code)
+	}
+}
+
+func TestCorrectingTheAnswersNeedsThePermissionToEdit(t *testing.T) {
+	f := newContestFixture(t)
+	c := f.stores.SeedContest(contests.StatusRunning)
+	q := f.stores.Questions.Put(contests.Question{
+		ContestID: c.ID, Ord: 1, Kind: contests.KindText, Points: 5, IsVisible: true,
+	})
+
+	rec := f.do(http.MethodPut, answersPath(q), `{"answers": [{"match_kind": "exact", "value": "b"}]}`)
+
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", rec.Code)
+	}
+}
+
+// A body that names no answers would empty the answer key of a question being
+// answered; it is refused, with or without a version.
+func TestACorrectionWithNoAnswersIsRefusedOnceTheContestRuns(t *testing.T) {
+	for name, body := range map[string]func(version string) string{
+		"empty body":   func(string) string { return `{}` },
+		"version only": func(version string) string { return `{"expected_version": ` + version + `}` },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newContestFixture(t)
+			q := f.choiceQuestionInto(t, contests.StatusRunning)
+			version := f.loadedVersion(t, storedContest(t, f, contests.Contest{ID: q.ContestID}))
+
+			rec := f.do(http.MethodPut, answersPath(q), body(version))
+
+			if rec.Code != http.StatusUnprocessableEntity || errorCode(t, rec) != "no_reference_answer" {
+				t.Errorf("status = %d (%s), want 422 no_reference_answer", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }

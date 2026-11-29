@@ -565,6 +565,8 @@ func TestEveryContestsErrorHasItsAnswer(t *testing.T) {
 			message: "question is not valid"},
 		contests.ErrInvalidAnswer: {status: http.StatusBadRequest, code: invalid,
 			message: "reference answer is not valid"},
+		contests.ErrNoReferenceAnswer: {status: http.StatusUnprocessableEntity, code: "no_reference_answer",
+			message: "Once the contest has started, a question keeps at least one accepted answer"},
 		contests.ErrAnswerPatternTooComplex: {status: http.StatusUnprocessableEntity, code: "answer_pattern_too_complex",
 			message: "This pattern is too complex to check answers against quickly; simplify it or split it into several answers"},
 		contests.ErrInvalidPolicy: {status: http.StatusBadRequest, code: invalid,

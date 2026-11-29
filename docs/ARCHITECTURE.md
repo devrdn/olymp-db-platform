@@ -1420,7 +1420,9 @@ question and the sequence degenerates.
 they are now.** A question that was missing an accepted answer is corrected by
 correcting its answers and rejudging, never by SQL on the production database.
 It is two operations of `internal/contests`, `PreviewRejudge` and
-`ApplyRejudge`.
+`ApplyRejudge`. The correction is `SaveAnswers` (`PUT
+/contests/{id}/questions/{questionId}/answers`), the one edit of a question
+open while the contest runs and once it has finished (section 7.3).
 
 - **The scope has two axes**, participants and questions, each either all of
   the contest's or a named list (at most 1000 registrations, 500 questions). A
@@ -1491,7 +1493,7 @@ It is two operations of `internal/contests`, `PreviewRejudge` and
   such answer, written meanwhile, is graded by the answers its own
   transaction read, which are the corrected ones unless the correction
   committed after that read and the rejudge took its locks before that
-  answer committed.
+  answer committed; a second rejudge regrades it.
 - **It is bounded.** A rejudge reads at most 100 000 submissions and rewrites
   at most 20 000; beyond either, and beyond the lists' bounds, it is refused
   with `rejudge_scope_too_large`, in the preview already. The second bound is
@@ -2820,14 +2822,26 @@ making somebody discover it through a refusal.
 start: changing a question while people are answering it changes the problem
 under them. A rejudge (section 6.1.1) is not an edit of the content: it takes
 the same lock on the contest's row, so it and a content edit take turns, and
-leaves the version where it was. Settings stay open even at `running`, the query rate and the
-result download among them, because extending the window after a power cut
-and fixing a mistyped network range are exactly what a running olympiad
-needs. What does not move is **shape**: the question mode,
-the timing model, the session length — people are already answering under
-them. The SQL policy freezes with the content (section 4.1), or participants
-would have different privileges depending on when they connected, and the
-template's grants would drift away from the validator.
+leaves the version where it was. One part of the content stays open past the
+start: a question's reference answers, corrected on their own (`PUT
+.../questions/{questionId}/answers`, `Contest.AnswersEditable`) while the
+contest runs and once it has finished, until it is archived, since an accepted
+spelling found missing during the olympiad is what a rejudge then applies. The
+rest of the question stays frozen, its options included, so a corrected answer
+to a choice question still names one of them, and once the contest has started
+a correction keeps at least one answer (`no_reference_answer`): no gate would
+catch a question left with none, and every answer to it would grade wrong. The
+publication gate's rule that a choice question's attempt limit stop anybody
+trying every option is not enforced on a correction, because the limit is
+frozen and enforcing it would refuse the correction itself; the answer carries
+`choice_cap_exceeded` for the editor to warn. Settings stay open even at
+`running`, the query rate and the result download among them, because
+extending the window after a power cut and fixing a mistyped network range are
+exactly what a running olympiad needs. What does not move is **shape**: the
+question mode, the timing model, the session length — people are already
+answering under them. The SQL policy freezes with the content (section 4.1),
+or participants would have different privileges depending on when they
+connected, and the template's grants would drift away from the validator.
 
 **But not every setting is safe to move even at `running`.** `ends_at` and
 `starts_at` have a rule of their own, precisely because two facts that have
@@ -2941,28 +2955,34 @@ that is compiled for each call instead of being kept. The costliest list the
 bounds accept, fifty patterns each close to the limit, took 0.09 s for the
 first answer, outside every lock, and the answers after it found the list in 2
 µs; saving it took 0.09 to 0.13 s, and at most three compiles a pattern, about
-0.3 s. The costliest refusal is one compile of the slowest pattern, 1.6 s.
-Sixteen characters, `(a{0,30}){0,30}b`, compile to nearly two thousand
-instructions and take 4.3 ms per answer. At the bound the costliest patterns
-found, `\p{Cn}*\p{Cn}{94}` and classes mixing categories, took 1.75 ms on a
-1000-character answer of four-byte characters, where Go's matcher leaves its
-backtracker for the slower automaton; on ASCII the worst was 0.6 ms. The
-program is counted from the parse before it is built, a capture, an empty group
-and `x{0}` included, and a pattern that does not parse is invalid, not too
-complex. The count from the parse is a lower bound, so some patterns past the
-bound are still built before they are refused, but none whose program runs to
-the millions of instructions that cost hundreds of megabytes. A pattern stored
-before the bounds is still graded, and is refused the next time its question's
-answers are saved, changed or not. An answer to a multiple-choice question must
-name one of its `choice_ids`, or an author would create an answer that cannot
-be submitted and find out at the prize-giving. The mirror rule holds the server
-when an answer arrives: a participant's answer to such a question must match
-one of the `choice_ids` exactly, or it is refused with `answer_not_a_choice`
-before checking and before recording, and the attempt is not spent. Without it,
-a string containing several options at once would solve the question without
-choosing: a reference regular expression such as `.*b.*` accepts `abc` too.
-`audit_log` receives only the *number* of answers — a journal read by
-administrators must not be a place where the reference answers can be glimpsed.
+0.3 s. The costliest refusal is one compile of the slowest pattern, 1.6 s, so
+the two routes that save answers, the whole question and the answers alone,
+spend one budget of 60 saves a minute per account, keyed
+`answer_save:user:<account>`, refused saves included
+(`answers_saved_too_often`). It bounds the rate, not the instant: sixty such
+refusals a minute hold about 1.6 cores per account on average, and the saves of
+one minute can run at once. Sixteen characters, `(a{0,30}){0,30}b`, compile to
+nearly two thousand instructions and take 4.3 ms per answer. At the bound the
+costliest patterns found, `\p{Cn}*\p{Cn}{94}` and classes mixing categories,
+took 1.75 ms on a 1000-character answer of four-byte characters, where Go's
+matcher leaves its backtracker for the slower automaton; on ASCII the worst was
+0.6 ms. The program is counted from the parse before it is built, a capture, an
+empty group and `x{0}` included, and a pattern that does not parse is invalid,
+not too complex. The count from the parse is a lower bound, so some patterns
+past the bound are still built before they are refused, but none whose program
+runs to the millions of instructions that cost hundreds of megabytes. A pattern
+stored before the bounds is still graded, and is refused the next time its
+question's answers are saved, changed or not. An answer to a multiple-choice
+question must name one of its `choice_ids`, or an author would create an answer
+that cannot be submitted and find out at the prize-giving. The mirror rule
+holds the server when an answer arrives: a participant's answer to such a
+question must match one of the `choice_ids` exactly, or it is refused with
+`answer_not_a_choice` before checking and before recording, and the attempt is
+not spent. Without it, a string containing several options at once would solve
+the question without choosing: a reference regular expression such as `.*b.*`
+accepts `abc` too. `audit_log` receives only the *number* of answers — a
+journal read by administrators must not be a place where the reference answers
+can be glimpsed.
 
 **Table names in the SQL policy are validated more strictly than PostgreSQL
 requires** (`^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?$`). Those names become
@@ -3093,6 +3113,17 @@ needs no such step: an upload always carries its credit line and a removal
 needs none, so neither can turn a passing gate into a failing one. The one
 gate check outside the version is a staff member registered as a participant,
 which turns on account permissions rather than on anything the contest holds.
+
+A correction of the reference answers (`SaveAnswers`) takes
+`BeginContentEdit`'s steps under the wider `Contest.AnswersEditable`, so it
+waits for and is waited for by every other edit and by a rejudge's apply, and
+moves the version, so a rejudge previewed before it is refused; answers saved
+unchanged, in any order, write nothing, the version included. The answers are
+checked before the row is locked, so a refused pattern holds up nobody. The
+scheduler's finish is conditioned on the status and the end in its own
+`UPDATE`, not on the version, so a correction committing while the finish
+waits for the row leaves the contest finished in that tick, and a correction
+that waited for the finish lands on the finished contest.
 
 A table builder's rows live in a file on the API host, outside any
 transaction, so the same edit decides what the file means. The table's
@@ -3589,10 +3620,12 @@ which is otherwise indistinguishable from a real edit.
 
 **Fields are enumerated explicitly; nothing walks the struct by reflection.**
 That is not style but a security boundary: `contest.answers_change` records
-only the *number* of answers precisely because organisers read the journal and
-it must not become a place where the reference answers can be glimpsed. A
-universal diff would leak exactly what is excluded on purpose. Only what
-somebody named in code can be written.
+the question and only the *number* of its answers, whether a whole question
+was saved or its answers corrected after the start, and nothing when they did
+not change, precisely because organisers read the journal and it must not
+become a place where the reference answers can be glimpsed. A universal diff
+would leak exactly what is excluded on purpose. Only what somebody named in
+code can be written.
 
 **The journal is not a version-control system.** For authored text — the
 story, a question's wording, a title — the **fact of a change and the

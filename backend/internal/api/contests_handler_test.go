@@ -85,7 +85,7 @@ func newContestFixtureAuthz(t *testing.T, wrap func(auth.Authorizer) auth.Author
 	})
 
 	router := chi.NewRouter()
-	api.NewContestsHandler(stores.Service, mw, log, "en").Mount(router)
+	api.NewContestsHandler(stores.Service, auth.NewLimiter(c), mw, log, "en").Mount(router)
 
 	return &contestFixture{
 		router:   router,
@@ -701,6 +701,20 @@ var versionGuardedSaves = []versionGuardedSave{
 		},
 		landed: func(t *testing.T, f *contestFixture, c contests.Contest) bool {
 			return storedQuestions(t, f, c)[0].Points == 9
+		},
+	},
+	{
+		name: "answers corrected", status: contests.StatusRunning,
+		request: func(t *testing.T, f *contestFixture, c contests.Contest) (string, string, string) {
+			q := f.stores.Questions.Put(contests.Question{
+				ContestID: c.ID, Ord: 1, Kind: contests.KindText, Points: 5, IsVisible: true,
+				Answers: []contests.Answer{{MatchKind: contests.MatchExactCI, Value: "the butler"}},
+			})
+			return http.MethodPut, "/questions/" + q.ID.String() + "/answers",
+				`"answers": [{"match_kind": "exact_ci", "value": "the gardener"}]`
+		},
+		landed: func(t *testing.T, f *contestFixture, c contests.Contest) bool {
+			return storedQuestions(t, f, c)[0].Answers[0].Value == "the gardener"
 		},
 	},
 	{
@@ -1450,7 +1464,7 @@ func TestANetworkTypedWithHostBitsIsSavedAsTheNetworkItNames(t *testing.T) {
 			Logger:        log,
 		})
 		router := chi.NewRouter()
-		api.NewContestsHandler(service, mw, log, "en").Mount(router)
+		api.NewContestsHandler(service, auth.NewLimiter(c), mw, log, "en").Mount(router)
 		send := func(method, body string) *httptest.ResponseRecorder {
 			req := httptest.NewRequestWithContext(ctx, method, "/contests/"+contestID.String(), strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")

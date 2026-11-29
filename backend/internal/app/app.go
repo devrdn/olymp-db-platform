@@ -613,7 +613,7 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 				Logger:    log,
 			}),
 			userService, limiter, authMiddleware, log),
-		api.NewContestsHandler(contestService, authMiddleware, log, cfg.DefaultLocale),
+		api.NewContestsHandler(contestService, limiter, authMiddleware, log, cfg.DefaultLocale),
 		api.NewLeaderboardHandler(standings, limiter, authMiddleware, log, cfg.DefaultLocale),
 		api.NewArchiveHandler(archive.NewService(archive.Config{
 			Repository: postgres.NewArchive(pool),

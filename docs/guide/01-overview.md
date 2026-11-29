@@ -97,7 +97,7 @@ collects the worst of them.
 | Contest | One olympiad: its settings, schedule, languages, story, questions, staff and participants. | `contests.Contest` in [`contests.go`](../../backend/internal/contests/contests.go); table `contests` |
 | Status | `draft` → `published` → `running` → `finished` → `archived`. The only step back is `published` → `draft`; a published contest can also be archived without running. | `Status*` constants, `allowedTransitions`, `Contest.CanTransitionTo` |
 | Transition | A move between statuses, by an organiser (`POST /contests/{contestID}/status`, `contest.publish`) or by the scheduler. | `Service.Transition`, `contests.Scheduler` in [`schedule.go`](../../backend/internal/contests/schedule.go) |
-| Content editable | Story, questions, answers, the game, languages, translations and the SQL policy may change only in `draft` and `published`. Content freezes at the start, not at publication. | `Contest.ContentEditable`, `contests.BeginContentEdit` |
+| Content editable | Story, questions, answers, the game, languages, translations and the SQL policy may change only in `draft` and `published`. Content freezes at the start, not at publication. The exception is a question's reference answers, corrected on their own while the contest runs and once it has finished, until it is archived, for a rejudge to apply. | `Contest.ContentEditable`, `contests.BeginContentEdit`; `Contest.AnswersEditable`, `contests.Service.SaveAnswers` |
 | Settings editable | The contest's own fields (window, network range, enrollment) stay editable until it ends, so a running contest can be extended. Not the same as content. | `Contest.SettingsEditable` |
 | Contest version | A number every write of the contest row moves, a status change and a content edit included. Every write decided against a row read first is conditional on that row's version (the scheduler's finish, which reads no row, is conditional on `ends_at` in its own `UPDATE`), and a settings, prize-places or archive-settings save, or any edit of text in the content (the game's script and table-builder definition included, a question delete in its query string), may send the version its screen was loaded at (`expected_version`); either way a contest that moved since is refused with `contest_changed`. The version is the contest's, so any write to the contest makes every screen of it loaded before stale. | `Contest.Version`, migration `000066_contest_version`, `contests.BeginContentEdit` |
 | Ended | `finished` or `archived`: over for everybody. One participant's time being up is a different thing (see [deadline](#the-clock)). | `Contest.Ended` |
@@ -245,7 +245,7 @@ The gate's refusals and their API codes, from
 | `finished` (contest) / `finished` (registration) | The contest's status versus one participant's. |
 | Deadline grace / grace period | Seconds for a request in flight versus days for keeping game databases. |
 | `Standing` / standings | The gate's verdict on one participant versus the leaderboard. |
-| Content editable / settings editable | Content freezes at the start; settings stay open until the end. |
+| Content editable / settings editable | Content freezes at the start, a question's reference answers aside; settings stay open until the end. |
 | Roster import / account import | Registering existing accounts in a contest versus creating accounts. |
 | Disqualify / remove | Keeps the record versus deletes a registration with nothing in it. |
 | Global role / contest role | `student`, `organizer`, `admin` versus `owner`, `manager`. |

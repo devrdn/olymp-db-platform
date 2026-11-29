@@ -371,9 +371,11 @@ stateDiagram-v2
 - After a move to `published` or `running`, the pool tender is woken
   (`PoolTrigger.Trigger`, [flow 6](#6-provisioning-a-participants-database)).
 - What a status allows: story, questions and the SQL policy are editable only
-  in `draft` and `published` (`ContentEditable`); the contest's own settings
-  until it is `finished` (`SettingsEditable`), and extending the grace period
-  even after.
+  in `draft` and `published` (`ContentEditable`), except a question's
+  reference answers, correctable in every status but `archived`
+  (`AnswersEditable`, `PUT .../questions/ID/answers`); the contest's own
+  settings until it is `finished` (`SettingsEditable`), and extending the
+  grace period even after.
 
 The publication gate is `checkPublishable` in `schedule.go`, shared by
 `Service.Transition`, `Service.CheckPublish` (`GET /contests/ID/publish-check`)

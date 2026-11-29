@@ -38,6 +38,10 @@
       "meaning": "This participant has submitted as many answers this minute as the installation allows, refused ones included. Nothing was recorded and no attempt was used; `Retry-After` says how long to wait at most."
     },
     {
+      "code": "answers_saved_too_often",
+      "meaning": "This account has saved reference answers, with a whole question or alone, more times this minute than the installation allows, refused saves included. Nothing was saved; wait `Retry-After` seconds and save again."
+    },
+    {
       "code": "archive_too_often",
       "meaning": "The archive was asked for faster than one account may ask. Nothing in it changes from one minute to the next, so waiting costs nothing."
     },
@@ -556,6 +560,10 @@
     {
       "code": "no_game_yet",
       "meaning": "The contest's game database has not been built. Nobody's mistake and nothing to do with the query."
+    },
+    {
+      "code": "no_reference_answer",
+      "meaning": "The correction would leave a question of a running or finished contest with no accepted answer, so every answer to it would be graded wrong. Nothing was saved; send at least one reference answer."
     },
     {
       "code": "not_a_participant",

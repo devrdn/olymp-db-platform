@@ -1807,3 +1807,153 @@ func TestAFinishWaitingOnAnExtensionLeavesTheContestRunning(t *testing.T) {
 		t.Error("AdvanceFinished() finished the contest its extension had moved past now")
 	}
 }
+
+// pastItsEnd commits a running contest whose end has passed, with one text
+// question accepting "the butler", and returns the question and the
+// contest's author, who corrects it.
+func pastItsEnd(t *testing.T, ctx context.Context) (contests.Question, uuid.UUID) {
+	t.Helper()
+	id := contestRow(t, ctx)
+	var author uuid.UUID
+	if err := testPool.QueryRow(ctx, `
+		UPDATE contests SET status = 'running', starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour'
+		WHERE id = $1 RETURNING created_by`, id).Scan(&author); err != nil {
+		t.Fatalf("run the contest = %v", err)
+	}
+	var q contests.Question
+	if err := storage.NewUnitOfWork(testPool).Do(ctx, func(ctx context.Context) error {
+		var err error
+		questions := NewQuestions(testPool)
+		if q, err = questions.Create(ctx, contests.Question{ContestID: id, Kind: contests.KindText, Points: 5, IsVisible: true}); err != nil {
+			return err
+		}
+		q.Answers = []contests.Answer{{MatchKind: contests.MatchExactCI, Value: "the butler"}}
+		return questions.ReplaceAnswers(ctx, q.ID, q.Answers)
+	}); err != nil {
+		t.Fatalf("create the question: %v", err)
+	}
+	return q, author
+}
+
+// The scheduler's finish is conditional on the status and the end alone, in
+// its own UPDATE, never on the version an answers correction moves: one that
+// waited for a correction holding the row finishes the contest in the same
+// tick, writing over the row the correction left. The finish rolls back, so
+// no other contest in the shared database is finished by it.
+func TestAFinishWaitingOnAnAnswersCorrectionStillFinishesTheContest(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	q, author := pastItsEnd(t, ctx)
+	repo := NewContests(testPool)
+	before, err := repo.ByID(ctx, q.ContestID)
+	if err != nil {
+		t.Fatalf("ByID() = %v", err)
+	}
+
+	var holder int32
+	release := holdTransaction(t, func(ctx context.Context) error {
+		var err error
+		if holder, err = backendPID(ctx); err != nil {
+			return err
+		}
+		_, err = rejudgeService().SaveAnswers(ctx, contests.SaveAnswersCommand{
+			ActorID: author, ContestID: q.ContestID, QuestionID: q.ID,
+			Answers: []contests.Answer{{MatchKind: contests.MatchExactCI, Value: "the gardener"}},
+		})
+		return err
+	})
+
+	type outcome struct {
+		finishedOurs bool
+		seen         contests.Contest
+		err          error
+	}
+	finishing := make(chan outcome, 1)
+	go func() {
+		var got outcome
+		err := storage.NewUnitOfWork(testPool).Do(ctx, func(ctx context.Context) error {
+			finished, err := repo.AdvanceFinished(ctx, 0)
+			if err != nil {
+				return err
+			}
+			for _, c := range finished {
+				got.finishedOurs = got.finishedOurs || c.ID == q.ContestID
+			}
+			if got.seen, err = repo.ByID(ctx, q.ContestID); err != nil {
+				return err
+			}
+			return errRollback
+		})
+		if !errors.Is(err, errRollback) {
+			got.err = err
+		}
+		finishing <- got
+	}()
+	if err := waitForABackendBlockedBy(t, holder); err != nil {
+		t.Fatal(err)
+	}
+	if err := release(); err != nil {
+		t.Fatalf("SaveAnswers() = %v", err)
+	}
+
+	got := <-finishing
+	switch {
+	case got.err != nil:
+		t.Fatalf("AdvanceFinished() = %v", got.err)
+	case !got.finishedOurs || got.seen.Status != contests.StatusFinished:
+		t.Fatalf("AdvanceFinished() left the contest %s, want it finished in the tick that waited", got.seen.Status)
+	case got.seen.Version != before.Version+2:
+		t.Errorf("finished at version %d, want %d: one past the correction's", got.seen.Version, before.Version+2)
+	}
+	stored, err := NewQuestions(testPool).ByID(ctx, q.ID)
+	if err != nil {
+		t.Fatalf("ByID() = %v", err)
+	}
+	if len(stored.Answers) != 1 || stored.Answers[0].Value != "the gardener" {
+		t.Errorf("answers = %+v, want the correction", stored.Answers)
+	}
+}
+
+// The other order: a correction that waited for the finish holding the row
+// reads the finished contest, whose answers are still correctable.
+func TestAnAnswersCorrectionWaitingOnTheFinishLandsOnTheFinishedContest(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	q, author := pastItsEnd(t, ctx)
+
+	var holder int32
+	release := holdTransaction(t, func(ctx context.Context) error {
+		var err error
+		if holder, err = backendPID(ctx); err != nil {
+			return err
+		}
+		// AdvanceFinished's write to this one row; the whole statement would
+		// commit the finish of every other contest due in the shared database.
+		_, err = storage.QuerierFrom(ctx, testPool).Exec(ctx,
+			`UPDATE contests SET status = 'finished', updated_at = now() WHERE id = $1 AND status = 'running'`, q.ContestID)
+		return err
+	})
+
+	corrected := make(chan error, 1)
+	go func() {
+		_, err := rejudgeService().SaveAnswers(ctx, contests.SaveAnswersCommand{
+			ActorID: author, ContestID: q.ContestID, QuestionID: q.ID,
+			Answers: []contests.Answer{{MatchKind: contests.MatchExactCI, Value: "the gardener"}},
+		})
+		corrected <- err
+	}()
+	if err := waitForABackendBlockedBy(t, holder); err != nil {
+		t.Fatal(err)
+	}
+	if err := release(); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+
+	if err := <-corrected; err != nil {
+		t.Fatalf("SaveAnswers() after the finish = %v, want it saved", err)
+	}
+	c, err := NewContests(testPool).ByID(ctx, q.ContestID)
+	if err != nil || c.Status != contests.StatusFinished {
+		t.Errorf("contest = %s, %v; want it finished", c.Status, err)
+	}
+}

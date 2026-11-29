@@ -33,12 +33,24 @@ const (
 // versionLayout instead.
 const timeLayout = "2006-01-02T15:04:05Z"
 
+// answerSaves is one account's budget across the two routes that save
+// reference answers, spent after contest.edit and before the body is read.
+// Saving validates every pattern by compiling it, up to 1.6 s of processor
+// for one that is refused as too slow, on the process that grades answers. An
+// organiser at the editor saves a few questions a minute, and sixty leave
+// room for a script filling a contest of questions. Sixty such refusals a
+// minute hold about 1.6 cores per account on average, and the saves of one
+// window can run at once: the budget bounds the rate, not the instant.
+var answerSaves = httpx.PerKey("answer_save:user", 60, time.Minute, codeAnswersSavedTooOften,
+	"Too many saves of reference answers this minute; wait before saving again")
+
 // ContestsHandler serves the contest constructor: the contest, its content,
 // staff and participants. Creating a contest is an installation-wide
 // permission; everything about one contest is scoped to it (§7), so an
 // organiser never reaches somebody else's.
 type ContestsHandler struct {
 	service *contests.Service
+	budgets budgets
 	mw      *auth.Middleware
 	log     *slog.Logger
 	// defaultLocale answers when neither the request nor the contest decides
@@ -47,11 +59,11 @@ type ContestsHandler struct {
 }
 
 // NewContestsHandler assembles the contest endpoints.
-func NewContestsHandler(service *contests.Service, mw *auth.Middleware, log *slog.Logger, defaultLocale string) *ContestsHandler {
+func NewContestsHandler(service *contests.Service, limiter httpx.Counter, mw *auth.Middleware, log *slog.Logger, defaultLocale string) *ContestsHandler {
 	if defaultLocale == "" {
 		defaultLocale = "en"
 	}
-	return &ContestsHandler{service: service, mw: mw, log: log, defaultLocale: defaultLocale}
+	return &ContestsHandler{service: service, budgets: newBudgets(limiter, log), mw: mw, log: log, defaultLocale: defaultLocale}
 }
 
 // Mount registers the routes under /contests.
@@ -103,7 +115,12 @@ func (h *ContestsHandler) Mount(r chi.Router) {
 				r.Put("/questions/order", h.reorderQuestions)
 				// The whole question in one transaction: fields, wording and
 				// reference answers.
-				r.Put("/questions/{"+questionIDParam+"}", h.saveQuestion)
+				r.With(h.budgets.perAccount(answerSaves)).
+					Put("/questions/{"+questionIDParam+"}", h.saveQuestion)
+				// The reference answers alone, the one part of a question
+				// still open once the contest has started.
+				r.With(h.budgets.perAccount(answerSaves)).
+					Put("/questions/{"+questionIDParam+"}/answers", h.saveAnswers)
 				r.Delete("/questions/{"+questionIDParam+"}", h.deleteQuestion)
 
 				// The contest as a file (contest_package.go). Under

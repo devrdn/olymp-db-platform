@@ -1,6 +1,7 @@
 package contests
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -61,6 +62,9 @@ var (
 	// longer than maxAnswerPatternInsts or which takes longer than
 	// maxAnswerPatternCompile to compile.
 	ErrAnswerPatternTooComplex = errors.New("reference answer pattern is too complex")
+	// ErrNoReferenceAnswer refuses to leave a question with no reference
+	// answer once its contest has started, when no gate would catch it.
+	ErrNoReferenceAnswer = fmt.Errorf("%w: a started contest's question keeps at least one", ErrInvalidAnswer)
 )
 
 // Question is one thing a contest asks.
@@ -226,9 +230,10 @@ func (a Answer) Validate() error {
 	return nil
 }
 
-// validateAnswersFor checks a whole set of reference answers against the
-// question they belong to.
-func validateAnswersFor(q Question, answers []Answer) error {
+// validateAnswers checks what a set of reference answers must satisfy
+// whatever question it belongs to: the count and each answer on its own.
+// checkAnswersNameOptions holds them to the question.
+func validateAnswers(answers []Answer) error {
 	if len(answers) > maxAnswers {
 		return fmt.Errorf("%w: at most %d answers", ErrInvalidAnswer, maxAnswers)
 	}
@@ -236,8 +241,18 @@ func validateAnswersFor(q Question, answers []Answer) error {
 		if err := a.Validate(); err != nil {
 			return err
 		}
-		// Anything else is an answer nobody can submit.
-		if q.Kind == KindChoice && !q.HasChoice(a.Value) {
+	}
+	return nil
+}
+
+// checkAnswersNameOptions refuses an answer to a choice question that is not
+// one of its options, which nobody could submit.
+func checkAnswersNameOptions(q Question, answers []Answer) error {
+	if q.Kind != KindChoice {
+		return nil
+	}
+	for _, a := range answers {
+		if !q.HasChoice(a.Value) {
 			return fmt.Errorf("%w: %q is not one of the question's options", ErrInvalidAnswer, a.Value)
 		}
 	}
@@ -399,6 +414,10 @@ type SaveQuestionCommand struct {
 // change that touches both, such as turning a text question into a choice
 // one, check the new answers against the new question.
 func (s *Service) SaveQuestion(ctx context.Context, cmd SaveQuestionCommand) (Question, error) {
+	// Before the lock, as in SaveAnswers.
+	if err := validateAnswers(cmd.Answers); err != nil {
+		return Question{}, err
+	}
 	var updated Question
 	err := s.uow.Do(ctx, func(ctx context.Context) error {
 		c, err := BeginContentEdit(ctx, s.contests, cmd.ContestID, cmd.Guard)
@@ -431,7 +450,7 @@ func (s *Service) SaveQuestion(ctx context.Context, cmd SaveQuestionCommand) (Qu
 		if err := checkBonus(c, updated); err != nil {
 			return err
 		}
-		if err := validateAnswersFor(updated, cmd.Answers); err != nil {
+		if err := checkAnswersNameOptions(updated, cmd.Answers); err != nil {
 			return err
 		}
 		if err := s.checkTexts(ctx, cmd.Texts); err != nil {
@@ -452,13 +471,16 @@ func (s *Service) SaveQuestion(ctx context.Context, cmd SaveQuestionCommand) (Qu
 			if err := s.questions.ReplaceTexts(ctx, updated.ID, cmd.Texts); err != nil {
 				return err
 			}
-			updated.Texts = cmd.Texts
 		}
 		if answersMoved {
 			if err := s.questions.ReplaceAnswers(ctx, updated.ID, cmd.Answers); err != nil {
 				return err
 			}
-			updated.Answers = cmd.Answers
+		}
+		// Read back, as SaveAnswers does, so the answer is what the next read
+		// returns: the answers in stored order, with their identifiers.
+		if updated, err = s.questions.ByID(ctx, updated.ID); err != nil {
+			return err
 		}
 
 		if err := s.record(ctx, cmd.ActorID, audit.ActionQuestionUpdate, cmd.ContestID, payload); err != nil {
@@ -467,12 +489,7 @@ func (s *Service) SaveQuestion(ctx context.Context, cmd SaveQuestionCommand) (Qu
 		if !answersMoved {
 			return nil
 		}
-		// A separate entry so answer changes can be filtered by action (§9);
-		// only the count, never the values (§9.2).
-		return s.record(ctx, cmd.ActorID, audit.ActionAnswersChange, cmd.ContestID, map[string]any{
-			"question_id": updated.ID.String(),
-			"count":       len(cmd.Answers),
-		})
+		return s.recordAnswersChange(ctx, cmd.ActorID, updated)
 	})
 	if err != nil {
 		return Question{}, err
@@ -480,15 +497,127 @@ func (s *Service) SaveQuestion(ctx context.Context, cmd SaveQuestionCommand) (Qu
 	return updated, nil
 }
 
-// sameAnswers reports whether two sets of reference answers are the same, in
-// the same order: a reorder is worth a trail entry even though it scores the
-// same.
+// recordAnswersChange records that q's reference answers became q.Answers: a
+// separate entry so answer changes can be filtered by action (§9), carrying
+// only their count, never the values (§9.2).
+func (s *Service) recordAnswersChange(ctx context.Context, actorID uuid.UUID, q Question) error {
+	return s.record(ctx, actorID, audit.ActionAnswersChange, q.ContestID, map[string]any{
+		"question_id": q.ID.String(),
+		"count":       len(q.Answers),
+	})
+}
+
+// SaveAnswersCommand corrects a question's reference answers and nothing else.
+type SaveAnswersCommand struct {
+	ActorID    uuid.UUID
+	ContestID  uuid.UUID
+	QuestionID uuid.UUID
+	Answers    []Answer
+	// Guard is BeginContentEdit's: nil expects nothing.
+	Guard *VersionGuard
+}
+
+// SavedAnswers is the question SaveAnswers left.
+type SavedAnswers struct {
+	Question Question
+	// ChoiceCapExceeded reports a choice question whose attempt limit, under
+	// the answers as saved, no longer stops a participant trying every option
+	// (ProblemChoiceNeedsAttemptLimit). It is a warning, not a refusal: the
+	// limit is locked from the start, so refusing would refuse the very
+	// correction.
+	ChoiceCapExceeded bool
+}
+
+// SaveAnswers replaces a question's reference answers, which stay correctable
+// while the contest runs and once it has finished (Contest.AnswersEditable),
+// so that a rejudge can regrade what was answered under the wrong ones. The
+// rest of the question stays locked with the content from the start: its kind
+// and options among it, so an answer still names one of the options and the
+// grader needs no not-an-option guard of its own. Options made editable after
+// the start would move that guard into the grader.
+//
+// It is BeginContentEdit under the wider predicate: it takes the contest row
+// lock and moves the version, so a rejudge previewed before it is refused at
+// its apply, and every verdict an apply trusts is of one answer list. Answers
+// equal to those stored, in any order, write and record nothing, the version
+// included. Once the contest has started the list may not be empty
+// (ErrNoReferenceAnswer).
+//
+// An answer whose transaction read the question before the save committed is
+// graded by the list it read, and a rejudge applied after the save regrades
+// it, with one exception: its registration's first answer in the rejudge's
+// scope, committed after the rejudge locked the registrations it found
+// (RejudgeStore.LockRegistrations). A second rejudge regrades that one.
+func (s *Service) SaveAnswers(ctx context.Context, cmd SaveAnswersCommand) (SavedAnswers, error) {
+	// Before the lock: a pattern's check is the costly step, and it needs no
+	// row.
+	if err := validateAnswers(cmd.Answers); err != nil {
+		return SavedAnswers{}, err
+	}
+	var (
+		locked   Contest
+		question Question
+	)
+	err := s.uow.Do(ctx, func(ctx context.Context) error {
+		c, err := lockForEdit(ctx, s.contests, cmd.ContestID, cmd.Guard, Contest.AnswersEditable)
+		if err != nil {
+			return err
+		}
+		q, err := s.questionOf(ctx, cmd.ContestID, cmd.QuestionID)
+		if err != nil {
+			return err
+		}
+		// Before the start the publish gate refuses a question with none.
+		if len(cmd.Answers) == 0 && !c.ContentEditable() {
+			return ErrNoReferenceAnswer
+		}
+		if err := checkAnswersNameOptions(q, cmd.Answers); err != nil {
+			return err
+		}
+
+		locked = c
+		if sameAnswers(q.Answers, cmd.Answers) {
+			cmd.Guard.stored(c)
+			question = q
+			return nil
+		}
+		if _, err := markContentChanged(ctx, s.contests, c, cmd.Guard); err != nil {
+			return err
+		}
+		if err := s.questions.ReplaceAnswers(ctx, q.ID, cmd.Answers); err != nil {
+			return err
+		}
+		// Read back, so the answer is what the next read returns: the answers
+		// in stored order, with their identifiers.
+		if question, err = s.questions.ByID(ctx, q.ID); err != nil {
+			return err
+		}
+		return s.recordAnswersChange(ctx, cmd.ActorID, question)
+	})
+	if err != nil {
+		return SavedAnswers{}, err
+	}
+	// After the commit: counting the options the answers accept grades every
+	// option against every answer, which nothing need wait for.
+	return SavedAnswers{Question: question, ChoiceCapExceeded: choiceCapExceeded(locked, question)}, nil
+}
+
+// sameAnswers reports whether two sets of reference answers hold the same
+// answers, in any order: they are stored without one (a read lists them by
+// value, in the database's collation), so a set saved back in another order
+// changes nothing.
 func sameAnswers(before, after []Answer) bool {
 	if len(before) != len(after) {
 		return false
 	}
+	byValue := func(a, b Answer) int {
+		return cmp.Or(strings.Compare(a.Value, b.Value), strings.Compare(a.MatchKind, b.MatchKind))
+	}
+	before, after = slices.Clone(before), slices.Clone(after)
+	slices.SortFunc(before, byValue)
+	slices.SortFunc(after, byValue)
 	for i := range before {
-		if before[i].MatchKind != after[i].MatchKind || before[i].Value != after[i].Value {
+		if byValue(before[i], after[i]) != 0 {
 			return false
 		}
 	}

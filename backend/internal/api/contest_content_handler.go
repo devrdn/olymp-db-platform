@@ -371,11 +371,6 @@ func (h *ContestsHandler) saveQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	answers := make([]contests.Answer, 0, len(req.Answers))
-	for _, a := range req.Answers {
-		answers = append(answers, contests.Answer{MatchKind: a.MatchKind, Value: a.Value})
-	}
-
 	guard := contests.Expect(req.ExpectedVersion)
 	saved, err := h.service.SaveQuestion(r.Context(), contests.SaveQuestionCommand{
 		ActorID:     identity.UserID,
@@ -389,7 +384,7 @@ func (h *ContestsHandler) saveQuestion(w http.ResponseWriter, r *http.Request) {
 		IsBonus:     req.IsBonus,
 		ChoiceIDs:   req.ChoiceIDs,
 		Texts:       toDomainTexts(req.Texts),
-		Answers:     answers,
+		Answers:     toDomainAnswers(req.Answers),
 		Guard:       guard,
 	})
 	if err != nil {
@@ -399,6 +394,53 @@ func (h *ContestsHandler) saveQuestion(w http.ResponseWriter, r *http.Request) {
 
 	sayContestVersion(w, guard.Stored)
 	httpx.JSON(w, r, http.StatusOK, toQuestionResponse(saved))
+}
+
+type saveAnswersRequest struct {
+	Answers []AnswerResponse `json:"answers"`
+	versionGuard
+}
+
+// savedAnswersResponse is the question as saveAnswers left it.
+type savedAnswersResponse struct {
+	QuestionResponse
+	// ChoiceCapExceeded is the editor's warning, as contests.SavedAnswers
+	// reports it.
+	ChoiceCapExceeded bool `json:"choice_cap_exceeded"`
+}
+
+// saveAnswers corrects a question's reference answers alone, the one part of
+// it that stays editable once the contest has started (contests.SaveAnswers).
+func (h *ContestsHandler) saveAnswers(w http.ResponseWriter, r *http.Request) {
+	contestID, questionID, ok := h.questionRoute(w, r)
+	if !ok {
+		return
+	}
+	identity, _ := auth.IdentityFrom(r.Context())
+
+	var req saveAnswersRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+
+	guard := contests.Expect(req.ExpectedVersion)
+	saved, err := h.service.SaveAnswers(r.Context(), contests.SaveAnswersCommand{
+		ActorID:    identity.UserID,
+		ContestID:  contestID,
+		QuestionID: questionID,
+		Answers:    toDomainAnswers(req.Answers),
+		Guard:      guard,
+	})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+
+	sayContestVersion(w, guard.Stored)
+	httpx.JSON(w, r, http.StatusOK, savedAnswersResponse{
+		QuestionResponse:  toQuestionResponse(saved.Question),
+		ChoiceCapExceeded: saved.ChoiceCapExceeded,
+	})
 }
 
 func (h *ContestsHandler) questionRoute(w http.ResponseWriter, r *http.Request) (uuid.UUID, uuid.UUID, bool) {
@@ -412,6 +454,14 @@ func (h *ContestsHandler) questionRoute(w http.ResponseWriter, r *http.Request) 
 		return uuid.Nil, uuid.Nil, false
 	}
 	return contestID, questionID, true
+}
+
+func toDomainAnswers(in []AnswerResponse) []contests.Answer {
+	out := make([]contests.Answer, 0, len(in))
+	for _, a := range in {
+		out = append(out, contests.Answer{MatchKind: a.MatchKind, Value: a.Value})
+	}
+	return out
 }
 
 func toDomainTexts(in map[string]QuestionTextResponse) map[string]contests.QuestionText {

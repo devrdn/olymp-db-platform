@@ -176,10 +176,7 @@ func publishProblems(c Contest, story Story, questions []Question) []PublishProb
 
 	for _, q := range questions {
 		checkQuestionPublishable(q, langs, add)
-		// With n options of which k are correct, attempt n-k+1 is sure to
-		// hit one, so the cap must be at most n-k. The rate limit is no
-		// obstacle to a handful of options.
-		if q.Kind == KindChoice && c.Scoring != ScoringICPC && !choiceCapped(q) {
+		if choiceCapExceeded(c, q) {
 			add(PublishProblem{Code: ProblemChoiceNeedsAttemptLimit, QuestionID: q.ID})
 		}
 		if q.IsBonus && !c.ScoresPoints() {
@@ -222,6 +219,15 @@ func publishProblems(c Contest, story Story, questions []Question) []PublishProb
 	}
 
 	return problems
+}
+
+// choiceCapExceeded reports a choice question whose attempt limit does not
+// keep it from being solved by trying options (choiceCapped), outside ICPC.
+// With n options of which k are correct, attempt n-k+1 is sure to hit one, so
+// the cap must be at most n-k; the rate limit is no obstacle to a handful of
+// options.
+func choiceCapExceeded(c Contest, q Question) bool {
+	return q.Kind == KindChoice && c.Scoring != ScoringICPC && !choiceCapped(q)
 }
 
 // choiceCapped reports whether a choice question's attempt limit keeps it

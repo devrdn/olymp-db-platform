@@ -284,9 +284,18 @@ func (c Contest) CanTransitionTo(status string) error {
 
 // ContentEditable reports whether the story, questions and answers may still
 // change. The line is the start, not the publication: once running, an edit
-// would change the task under people already answering it.
+// would change the task under people already answering it. The reference
+// answers alone stay correctable longer (AnswersEditable).
 func (c Contest) ContentEditable() bool {
 	return c.Status == StatusDraft || c.Status == StatusPublished
+}
+
+// AnswersEditable reports whether a question's reference answers may still be
+// corrected (SaveAnswers): wider than ContentEditable, since an accepted
+// spelling found missing while the contest runs, or after it, is what a
+// rejudge then applies. An archived contest is a record.
+func (c Contest) AnswersEditable() bool {
+	return c.ContentEditable() || c.Rejudgeable()
 }
 
 // ScoresPoints reports points scoring, the only mode with bonus questions.
@@ -318,8 +327,8 @@ func (c Contest) FreezeFitsWindow() bool {
 // VersionGuard is how every save of a contest or its content takes the
 // version it was decided against, and reports the one it left the contest
 // at: Update, SetPrizePlaces and SetArchiveSettings for the row, and every
-// content edit through BeginContentEdit. A nil guard expects and reports
-// nothing.
+// content edit through BeginContentEdit or SaveAnswers. A nil guard expects
+// and reports nothing.
 type VersionGuard struct {
 	// Expected is the version the save was decided against; nil expects nothing.
 	Expected *int64

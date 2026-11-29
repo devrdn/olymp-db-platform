@@ -336,6 +336,10 @@ var (
 		"The contest has no story yet.")
 	codeAnswerPatternTooComplex = httpx.NewCode("answer_pattern_too_complex",
 		"A regular-expression reference answer compiles to a longer program than one answer may, which bounds how long checking one submitted answer against it takes, or takes too long to compile, which is timed on the server and so depends on its speed. Nothing was saved; simplify the pattern (shorten its repetitions, or narrow a case-insensitive character range) or split it into several answers, each of which is checked on its own. A pattern stored before these bounds is refused the next time its question's answers are saved, changed or not.")
+	codeAnswersSavedTooOften = httpx.NewCode("answers_saved_too_often",
+		"This account has saved reference answers, with a whole question or alone, more times this minute than the installation allows, refused saves included. Nothing was saved; wait `Retry-After` seconds and save again.")
+	codeNoReferenceAnswer = httpx.NewCode("no_reference_answer",
+		"The correction would leave a question of a running or finished contest with no accepted answer, so every answer to it would be graded wrong. Nothing was saved; send at least one reference answer.")
 	codeQuestionNotFound = httpx.NewCode("question_not_found",
 		"No such question in this contest. Also the answer when the question belongs to another contest: that it exists elsewhere is not the caller's business.")
 
