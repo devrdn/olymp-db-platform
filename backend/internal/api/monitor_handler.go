@@ -67,10 +67,10 @@ type MonitorHandler struct {
 	// exports keeps one account to one CSV download at a time. Not the gate the
 	// participant routes share: this file is a whole contest's feed, claimed
 	// per account.
-	exports ExportGate
+	exports SlotPerKey
 	// exportSlots is the service-wide download count, shared with the
 	// participant routes because the connections come from one pool.
-	exportSlots *ExportSlots
+	exportSlots *Slots
 	// exportRows and exportBytes bound one CSV download (monitor_export.go).
 	exportRows  int
 	exportBytes int
@@ -84,7 +84,7 @@ func NewMonitorHandler(watch MonitorReader, limiter httpx.Counter, mw *auth.Midd
 
 // WithExportSlots gives this handler the service-wide download count. nil keeps
 // the handler's own.
-func (h *MonitorHandler) WithExportSlots(slots *ExportSlots) *MonitorHandler {
+func (h *MonitorHandler) WithExportSlots(slots *Slots) *MonitorHandler {
 	if slots != nil {
 		h.exportSlots = slots
 	}

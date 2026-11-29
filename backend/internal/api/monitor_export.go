@@ -27,7 +27,7 @@ import (
 //
 // Bounded by rows and bytes (counted as written, CLAUDE.md rule 12), each
 // ending the file with a notice; by exportDeadline; by one download per account
-// (ExportGate); and by ExportSlots service-wide. A file that stops for any
+// (SlotPerKey); and by the export Slots service-wide. A file that stops for any
 // other reason ends with an "incomplete" line, since the 200 went out long
 // before.
 //
@@ -92,9 +92,9 @@ func (h *MonitorHandler) exportCSV(w http.ResponseWriter, r *http.Request, regis
 
 	// Before the trail is written or the feed read, so a refusal for load costs
 	// the pool nothing and records no export (CLAUDE.md rule 13).
-	releaseSlot, err := h.exportSlots.enter()
-	if err != nil {
-		h.fail(w, r, err)
+	releaseSlot, free := h.exportSlots.enter()
+	if !free {
+		h.fail(w, r, ErrExportsBusy)
 		return
 	}
 	defer releaseSlot()
@@ -119,7 +119,7 @@ func (h *MonitorHandler) exportCSV(w http.ResponseWriter, r *http.Request, regis
 	}
 
 	rows := 0
-	err = h.watch.StreamFeed(ctx, monitor.FeedQuery{Contest: contest, Registration: registration},
+	err := h.watch.StreamFeed(ctx, monitor.FeedQuery{Contest: contest, Registration: registration},
 		func(item monitor.FeedItem) error {
 			record := monitorCSVRow(item)
 			if rows == h.exportRows || counter.n+recordSize(record) > int64(h.exportBytes) {

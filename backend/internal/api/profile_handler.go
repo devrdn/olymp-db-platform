@@ -67,10 +67,10 @@ type ProfileHandler struct {
 	defaultLocale string
 	// exports keeps one registration to one CSV download at a time, shared with
 	// the play screen's route.
-	exports *ExportGate
+	exports *SlotPerKey
 	// exportSlots caps concurrent downloads service-wide, shared with every
 	// export route.
-	exportSlots *ExportSlots
+	exportSlots *Slots
 }
 
 // NewProfileHandler returns the handler.
@@ -81,12 +81,12 @@ func NewProfileHandler(service *profile.Service, watch ProfileWatch, history Que
 	}
 	return &ProfileHandler{profile: service, watch: watch, history: history, budgets: newBudgets(limiter, log),
 		mw: mw, log: log, defaultLocale: defaultLocale,
-		exports: NewExportGate(), exportSlots: NewExportSlots(0)}
+		exports: NewSlotPerKey(), exportSlots: NewExportSlots(0)}
 }
 
 // WithExports gives this handler the per-registration download gate, the same
 // one ParticipantHandler gets, so one gate covers both routes.
-func (h *ProfileHandler) WithExports(gate *ExportGate) *ProfileHandler {
+func (h *ProfileHandler) WithExports(gate *SlotPerKey) *ProfileHandler {
 	if gate != nil {
 		h.exports = gate
 	}
@@ -95,7 +95,7 @@ func (h *ProfileHandler) WithExports(gate *ExportGate) *ProfileHandler {
 
 // WithExportSlots gives this handler the service-wide download count shared by
 // every export route. nil keeps the handler's own.
-func (h *ProfileHandler) WithExportSlots(slots *ExportSlots) *ProfileHandler {
+func (h *ProfileHandler) WithExportSlots(slots *Slots) *ProfileHandler {
 	if slots != nil {
 		h.exportSlots = slots
 	}

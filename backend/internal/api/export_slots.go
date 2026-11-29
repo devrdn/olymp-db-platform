@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"sync"
 
 	"github.com/devrdn/olymp-db-platform/backend/internal/platform/httpx"
 )
@@ -18,9 +17,8 @@ import (
 // download would hold all of them, queueing every sign-in and answer behind
 // them.
 //
-// So this is an unkeyed count that every export route takes a slot from.
-// In-process only: each replica keeps its own count, a weaker bound but never a
-// broken one.
+// So this is an unkeyed count (Slots) that every export route takes a slot
+// from.
 
 // DefaultExportConcurrency is how many exports may hold a connection at once
 // when EXPORT_CONCURRENCY is unset. Five of a 25-connection pool leaves twenty
@@ -35,43 +33,13 @@ const DefaultExportConcurrency = 5
 // (see exportsBusy).
 var ErrExportsBusy = errors.New("as many exports are running as this installation allows")
 
-// ExportSlots counts the exports holding a database connection. A count, not a
-// semaphore to wait on: a slot can be held for a minute, and parking a request
-// that long is worse than refusing it now.
-type ExportSlots struct {
-	mu   sync.Mutex
-	max  int
-	open int
-}
-
-// NewExportSlots allows max exports at once; max <= 0 means
-// DefaultExportConcurrency.
-func NewExportSlots(max int) *ExportSlots {
+// NewExportSlots is the count of downloads holding a connection, allowing
+// max at once; max <= 0 means DefaultExportConcurrency.
+func NewExportSlots(max int) *Slots {
 	if max <= 0 {
 		max = DefaultExportConcurrency
 	}
-	return &ExportSlots{max: max}
-}
-
-// enter claims one slot and returns its release, or ErrExportsBusy when all are
-// taken. release is never nil and safe to call more than once: an export can
-// end on several paths, and returning a slot twice would hand out an extra one.
-func (s *ExportSlots) enter() (release func(), err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.open >= s.max {
-		return func() {}, ErrExportsBusy
-	}
-	s.open++
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			s.open--
-		})
-	}, nil
+	return NewSlots(max)
 }
 
 // exportsBusy answers a download that found every slot taken. 503, not 429, as

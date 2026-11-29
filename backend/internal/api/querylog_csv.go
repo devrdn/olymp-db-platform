@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,44 +20,15 @@ import (
 // screen during the contest and from the profile after it. One implementation,
 // so its bounds cannot drift.
 
-// ExportGate is the set of keys with a CSV download open: a concurrency bound
-// per caller, which a rate limit is not. An export holds a core-pool connection
-// while the client reads, so a rate budget alone would let one account hold
-// many at once. ExportSlots bounds the service as a whole; this one says "not
-// the same file twice".
-//
-// The key is what the route passes: the registration for a participant's log
-// (one per person per contest), the account for the organiser's contest feed.
-// The play-screen and profile routes share one gate (internal/app,
-// WithExports), so the bound does not depend on their admission rules never
-// overlapping.
-type ExportGate struct {
-	mu      sync.Mutex
-	holders map[uuid.UUID]struct{}
-}
-
-// NewExportGate returns a gate holding no downloads.
-func NewExportGate() *ExportGate { return &ExportGate{} }
-
-// enter claims the one slot for this key and returns its release; free is false
-// when a download is already running.
-func (e *ExportGate) enter(registration uuid.UUID) (release func(), free bool) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if _, busy := e.holders[registration]; busy {
-		return func() {}, false
-	}
-	if e.holders == nil {
-		e.holders = map[uuid.UUID]struct{}{}
-	}
-	e.holders[registration] = struct{}{}
-
-	return func() {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		delete(e.holders, registration)
-	}, true
-}
+// A download per key at once (SlotPerKey) is a concurrency bound per caller,
+// which a rate limit is not: an export holds a core-pool connection while the
+// client reads, so a rate budget alone would let one account hold many at
+// once. The export Slots bound the service as a whole; this one says "not the
+// same file twice". The key is what the route passes: the registration for a
+// participant's log (one per person per contest), the account for the
+// organiser's contest feed. The play-screen and profile routes share one
+// SlotPerKey (internal/app, WithExports), so the bound does not depend on
+// their admission rules never overlapping.
 
 // queryLogCSVColumns is the header row and column order: what the panel shows,
 // plus the error text.
@@ -77,9 +47,9 @@ var queryLogCSVTruncatedNotice = []string{"", "truncated", "", "", "This file ca
 // reader is the slow party.
 //
 // A full three-hour log is about a megabyte, seconds even on a poor network,
-// and with ExportSlots capping concurrent holders a minute of them is a stall a
-// contest recovers from. It is also the Retry-After of every download refused
-// because another is running (retryAfterDownload).
+// and with the export Slots capping concurrent holders a minute of them is a
+// stall a contest recovers from. It is also the Retry-After of every download
+// refused because another is running (retryAfterDownload).
 const exportDeadline = time.Minute
 
 // retryAfterDownload tells a refused download to wait exportDeadline, the
@@ -91,8 +61,8 @@ func retryAfterDownload(w http.ResponseWriter) {
 // queryLogCSVExport streams one registration's query log to a response.
 type queryLogCSVExport struct {
 	history QueryLogExport
-	exports *ExportGate
-	slots   *ExportSlots
+	exports *SlotPerKey
+	slots   *Slots
 	// fail is the handler's own error mapping, so this file's refusals go
 	// through the route's switch (CLAUDE.md rule 1).
 	fail func(http.ResponseWriter, *http.Request, error)
@@ -106,8 +76,8 @@ type queryLogCSVExport struct {
 // The log is streamed, not paged (§9.1): each row goes to the socket as
 // postgres.QueryLog.ExportHistory yields it, so memory stays flat. The bounds:
 // MaxExportRows and MaxExportBytes for volume, with a final line when either
-// binds; exportDeadline for time; ExportGate for one download per registration;
-// ExportSlots for the service.
+// binds; exportDeadline for time; a SlotPerKey for one download per
+// registration; the export Slots for the service.
 //
 // The registration's gate is checked first; both checks are free, and "your own
 // download is running" is the more useful refusal.
@@ -121,9 +91,9 @@ func (e queryLogCSVExport) serve(w http.ResponseWriter, r *http.Request, registr
 
 	// Before the transaction opens and takes a pool connection (CLAUDE.md rule
 	// 13).
-	releaseSlot, err := e.slots.enter()
-	if err != nil {
-		e.fail(w, r, err)
+	releaseSlot, free := e.slots.enter()
+	if !free {
+		e.fail(w, r, ErrExportsBusy)
 		return
 	}
 	defer releaseSlot()

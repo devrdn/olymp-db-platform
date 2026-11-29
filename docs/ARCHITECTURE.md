@@ -3525,17 +3525,18 @@ never reaches; and when it does fire, the file ends with a `truncated` row,
 because a record that stopped silently is worse than a short one. How long a
 connection may be held: `api.exportDeadline`, one minute — the read runs
 inside a transaction, a slow reader is not bounded by the data's size, and the
-core pool has 25 connections. And how many such downloads one account may have
-at once: one (`api.ExportGate`), because the read budget bounds how often they
-start and not how many run, and a hundred and twenty starts a minute against a
-pool of 25 is sign-in stopped for everybody else. A fourth limit is per service rather
-than per account: `api.ExportSlots` (`EXPORT_CONCURRENCY`, five by default, a
-fifth of the pool) caps how many exports run at once across **every** export
-route together, because "one per account" is not a bound at three hundred
-accounts. Overflow is a `503 too_many_exports` with `Retry-After` rather than a
-queue: a waiting request occupies a slot too. The value is checked at startup
-against `CORE_DB_POOL_MAX` — each looks reasonable alone, and together they
-can ask for more connections than the pool holds.
+core pool has 25 connections. And how many such downloads one account may
+have at once: one (an `api.SlotPerKey`), because the read budget bounds how
+often they start and not how many run, and a hundred and twenty starts a
+minute against a pool of 25 is sign-in stopped for everybody else. A fourth
+limit is per service rather than per account: the export `api.Slots`
+(`EXPORT_CONCURRENCY`, five by default, a fifth of the pool) caps how many
+exports run at once across **every** export route together, because "one per
+account" is not a bound at three hundred accounts. Overflow is a
+`503 too_many_exports` with `Retry-After` rather than a queue: a waiting
+request occupies a slot too. The value is checked at startup against
+`CORE_DB_POOL_MAX` — each looks reasonable alone, and together they can ask
+for more connections than the pool holds.
 
 **A contest package, as JSON.** `GET /api/v1/contests/{id}/export` — what
 lets an organiser take last year's olympiad and adjust it. It
@@ -4484,7 +4485,7 @@ The key here is the registration, not the account: a participant of two
 contests may download both of their logs at once, and only a second download
 of the same log is refused. (The organiser's monitoring export has its own
 gate keyed by account: there a file is a whole contest.) Both participant
-routes get the **same** `api.ExportGate` from `app.go`: with two separate
+routes get the **same** `api.SlotPerKey` from `app.go`: with two separate
 gates the boundary would hold inside each route while the sum of them relied
 on admission never letting one registration into both at once — which would be
 a guarantee about two other rules.
@@ -4852,10 +4853,10 @@ cut, because a cut file looks complete. An id that is not on this contest's
 table is `results_unknown_registration` (422).
 
 **The order of checks, and what a refusal costs.** Authenticate, then the
-permission, then `api.ExportGate`, which keeps an account to one results
+permission, then an `api.SlotPerKey`, which keeps an account to one results
 export at a time (`results_export_too_often`, 429; a concurrency gate and not
-a rate), then the body is decoded and validated, then `api.ExportSlots`, the
-service-wide count shared with every other export (`too_many_exports`, 503),
+a rate), then the body is decoded and validated, then the export `api.Slots`,
+the service-wide count shared with every other export (`too_many_exports`, 503),
 then the report is built, the audit entry is written and the file is
 written. A refusal before the build reads nothing and records nothing. The
 slot is released as soon as the report is in memory and the connection is

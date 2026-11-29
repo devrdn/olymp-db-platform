@@ -138,11 +138,11 @@ type profileFixture struct {
 	router http.Handler
 	// exports is the gate every mounted handler shares; mount builds another
 	// handler over it.
-	exports *api.ExportGate
+	exports *api.SlotPerKey
 	// slots is the service-wide export bound every handler this fixture
 	// mounts is given. Nil leaves each handler the bound it builds itself; a
 	// test that wants a smaller one sets this and calls mount again.
-	slots   *api.ExportSlots
+	slots   *api.Slots
 	mount   func() http.Handler
 	store   *profileStore
 	results *profileResults
@@ -218,7 +218,7 @@ func newProfileFixture(t *testing.T) *profileFixture {
 	})
 	// The deployment hands one gate to this handler and to the play screen's
 	// (app.go); only a second handler can show that the bound crosses them.
-	f.exports = api.NewExportGate()
+	f.exports = api.NewSlotPerKey()
 	f.mount = func() http.Handler {
 		router := chi.NewRouter()
 		api.NewProfileHandler(service, f.watch, f.history, auth.NewLimiter(c), mw, log, "en").
@@ -625,7 +625,7 @@ func TestTheLogIsDownloadedAsCSVAfterTheContest(t *testing.T) {
 	}
 }
 
-// The deployment hands one api.ExportGate to this handler and to the play
+// The deployment hands one api.SlotPerKey to this handler and to the play
 // screen's, which serves the same file during the contest (app.go). Separate
 // gates would leave the pair relying on admission never letting both routes in
 // at once. Here the second request reaches a different handler over the same

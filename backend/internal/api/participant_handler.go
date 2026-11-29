@@ -102,10 +102,10 @@ type ParticipantHandler struct {
 	defaultLocale string
 	// exports keeps one registration to one CSV download at a time, shared with
 	// the profile's copy of the route.
-	exports *ExportGate
+	exports *SlotPerKey
 	// exportSlots caps concurrent downloads service-wide, shared with every
 	// export route.
-	exportSlots *ExportSlots
+	exportSlots *Slots
 	// workspaces serves notes and tabs; nil leaves those routes unmounted.
 	workspaces Workspaces
 	// signals takes the browser's signal batches; nil leaves that route
@@ -131,7 +131,7 @@ func NewParticipantHandler(admission Participation, reader *contests.Reader, his
 			"Too many answers this minute; wait before answering again"),
 		budgets: newBudgets(answers.Limiter, log),
 		mw:      mw, log: log, defaultLocale: defaultLocale,
-		exports: NewExportGate(), exportSlots: NewExportSlots(0)}
+		exports: NewSlotPerKey(), exportSlots: NewExportSlots(0)}
 }
 
 // WithSchemas serves the schema panel from schemas. Without it, as when no
@@ -146,7 +146,7 @@ func (h *ParticipantHandler) WithSchemas(schemas ParticipantSchemas) *Participan
 // download at a time. internal/app shares it with the profile handler, which
 // serves the same file after the contest, so the bound holds across both
 // routes.
-func (h *ParticipantHandler) WithExports(gate *ExportGate) *ParticipantHandler {
+func (h *ParticipantHandler) WithExports(gate *SlotPerKey) *ParticipantHandler {
 	if gate != nil {
 		h.exports = gate
 	}
@@ -157,7 +157,7 @@ func (h *ParticipantHandler) WithExports(gate *ExportGate) *ParticipantHandler {
 // holding a database connection. internal/app shares one count across every
 // export handler because they draw from one pool; without it the handler bounds
 // only its own route. nil keeps the handler's own.
-func (h *ParticipantHandler) WithExportSlots(slots *ExportSlots) *ParticipantHandler {
+func (h *ParticipantHandler) WithExportSlots(slots *Slots) *ParticipantHandler {
 	if slots != nil {
 		h.exportSlots = slots
 	}

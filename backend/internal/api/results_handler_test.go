@@ -99,7 +99,7 @@ func (r *recordingResults) Export(ctx context.Context, actorID uuid.UUID, req le
 
 type resultsOptions struct {
 	maxRows int
-	slots   *api.ExportSlots
+	slots   *api.Slots
 	// trail nil records into the fixture's sink.
 	trail audit.Sink
 }

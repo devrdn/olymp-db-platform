@@ -34,8 +34,8 @@ type ResultsHandler struct {
 	mw      *auth.Middleware
 	log     *slog.Logger
 	// exports keeps one account to one results export at a time.
-	exports     ExportGate
-	exportSlots *ExportSlots
+	exports     SlotPerKey
+	exportSlots *Slots
 }
 
 // NewResultsHandler returns the handler.
@@ -45,7 +45,7 @@ func NewResultsHandler(results ResultsReader, mw *auth.Middleware, log *slog.Log
 
 // WithExportSlots gives this handler the service-wide download count. nil keeps
 // the handler's own.
-func (h *ResultsHandler) WithExportSlots(slots *ExportSlots) *ResultsHandler {
+func (h *ResultsHandler) WithExportSlots(slots *Slots) *ResultsHandler {
 	if slots != nil {
 		h.exportSlots = slots
 	}
@@ -182,9 +182,9 @@ func (h *ResultsHandler) export(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	releaseSlot, err := h.exportSlots.enter()
-	if err != nil {
-		h.fail(w, r, err)
+	releaseSlot, free := h.exportSlots.enter()
+	if !free {
+		h.fail(w, r, ErrExportsBusy)
 		return
 	}
 	defer releaseSlot()

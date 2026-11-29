@@ -654,7 +654,7 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 	signals := monitor.NewSignals(limiter, postgres.NewMonitor(pool))
 	// One export slot per registration across the play screen and profile
 	// routes that serve its query log.
-	logExports := api.NewExportGate()
+	logExports := api.NewSlotPerKey()
 	participantHandler := api.NewParticipantHandler(participant, reader, history, contestService, answers, authMiddleware, log, cfg.DefaultLocale).
 		WithWorkspace(workspaces).
 		WithSignals(signals).
