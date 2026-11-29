@@ -29,10 +29,9 @@ func TestSubmissionsHonoursTheRepositoryContract(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Create() = %v", err)
 			}
-			now := txNow(t, ctx)
 			run(ctx, conteststest.SubmissionTarget{
 				Repo: NewSubmissions(testPool), RegistrationID: registrationID, QuestionID: q.ID,
-				Now: func() time.Time { return now },
+				Now: func() time.Time { return statementNow(t, ctx) },
 			})
 		})
 	})
@@ -181,5 +180,146 @@ func TestInsertConcurrentlyNeverExceedsMaxAttemptsOrDuplicatesAnAttemptNumber(t 
 	}
 	if stored != succeeded {
 		t.Fatalf("stored submissions = %d, want %d (what the racers saw succeed)", stored, succeeded)
+	}
+}
+
+// An answer that waits for the registration's lock is judged against the
+// deadline when it is written, not when its transaction began: now() would be
+// the start of the wait and accept an answer that reached the write late.
+func TestInsertRefusesAnAnswerWhoseTransactionWaitedPastTheDeadline(t *testing.T) {
+	f := makeAnswerFixture(t)
+	var holder int32
+	release := holdTransaction(t, func(ctx context.Context) error {
+		if err := f.registrations.Lock(ctx, f.registrationID); err != nil {
+			return err
+		}
+		var err error
+		holder, err = backendPID(ctx)
+		return err
+	})
+
+	deadline := statementNow(t, t.Context()).Add(400 * time.Millisecond)
+	answered := f.answerAsync(contests.SubmissionRequest{Value: "late", Deadline: deadline})
+	if err := waitForABackendBlockedBy(t, holder); err != nil {
+		t.Fatal(err)
+	}
+	waitForTheDatabaseClockPast(t, t.Context(), deadline)
+	if err := release(); err != nil {
+		t.Fatalf("holder: %v", err)
+	}
+	if err := <-answered; !errors.Is(err, contests.ErrDeadlinePassed) {
+		t.Fatalf("Insert() after waiting past the deadline = %v, want ErrDeadlinePassed", err)
+	}
+}
+
+// waitForTheDatabaseClockPast polls the database's own clock, so the wait does
+// not depend on how far this process's clock is from it.
+func waitForTheDatabaseClockPast(t *testing.T, ctx context.Context, at time.Time) {
+	t.Helper()
+	for !statementNow(t, ctx).After(at) {
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A writer that holds the registration's lock and commits while an answer
+// waits must be read by the answer: under READ COMMITTED the question read
+// after the lock sees the replaced answers.
+func TestAnAnswerWaitingOnTheRegistrationLockReadsWhatTheHolderCommitted(t *testing.T) {
+	f := makeAnswerFixture(t)
+	questions := NewQuestions(testPool)
+	if err := f.uow.Do(t.Context(), func(ctx context.Context) error {
+		return questions.ReplaceAnswers(ctx, f.question.ID, []contests.Answer{{MatchKind: contests.MatchExact, Value: "old"}})
+	}); err != nil {
+		t.Fatalf("set the answers: %v", err)
+	}
+	var holder int32
+	release := holdTransaction(t, func(ctx context.Context) error {
+		if err := f.registrations.Lock(ctx, f.registrationID); err != nil {
+			return err
+		}
+		var err error
+		if holder, err = backendPID(ctx); err != nil {
+			return err
+		}
+		return questions.ReplaceAnswers(ctx, f.question.ID, []contests.Answer{{MatchKind: contests.MatchExact, Value: "new"}})
+	})
+
+	var got contests.Question
+	answered := make(chan error, 1)
+	go func() {
+		answered <- f.uow.Do(context.Background(), func(ctx context.Context) error {
+			if err := f.registrations.Lock(ctx, f.registrationID); err != nil {
+				return err
+			}
+			var err error
+			got, err = questions.ByID(ctx, f.question.ID)
+			return err
+		})
+	}()
+	// Commit only once the answer is blocked behind the holder.
+	if err := waitForABackendBlockedBy(t, holder); err != nil {
+		t.Fatal(err)
+	}
+	if err := release(); err != nil {
+		t.Fatalf("holder: %v", err)
+	}
+	if err := <-answered; err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	if len(got.Answers) != 1 || got.Answers[0].Value != "new" {
+		t.Fatalf("answers read after the wait = %+v, want the one the holder committed, %q", got.Answers, "new")
+	}
+}
+
+// A registration held longer than the wait is refused as busy and nothing is
+// written, so the participant can simply send the answer again.
+func TestAnAnswerWhoseRegistrationStaysLockedIsRefusedAsBusy(t *testing.T) {
+	f := makeAnswerFixture(t)
+	release := holdTransaction(t, func(ctx context.Context) error {
+		return f.registrations.Lock(ctx, f.registrationID)
+	})
+
+	err := <-f.answerAsync(contests.SubmissionRequest{Value: "x", Deadline: farDeadline})
+	if herr := release(); herr != nil {
+		t.Fatalf("holder: %v", herr)
+	}
+	if !errors.Is(err, contests.ErrRegistrationBusy) {
+		t.Fatalf("answer behind a lock held past the wait = %v, want ErrRegistrationBusy", err)
+	}
+	var rows int
+	if err := testPool.QueryRow(t.Context(), `SELECT count(*) FROM submissions WHERE registration_id = $1`, f.registrationID).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("submissions after the refusal = %d (%v), want none", rows, err)
+	}
+}
+
+// The bound covers the wait for the registration's lock only. The insert's
+// trigger writes registration_activity, which the query journal and the
+// monitor write without that lock; an answer meeting such a hold waits it out
+// for as long as the statement timeout allows, however far past the lock's
+// bound.
+func TestAnAnswerWaitsOutAHoldOnTheActivityRowLongerThanTheLockBound(t *testing.T) {
+	f := makeAnswerFixture(t)
+	var holder int32
+	release := holdTransaction(t, func(ctx context.Context) error {
+		var err error
+		if holder, err = backendPID(ctx); err != nil {
+			return err
+		}
+		_, err = storage.QuerierFrom(ctx, testPool).Exec(ctx, `
+			INSERT INTO registration_activity (registration_id, queries) VALUES ($1, 1)
+			ON CONFLICT (registration_id) DO UPDATE SET queries = registration_activity.queries + 1`, f.registrationID)
+		return err
+	})
+
+	answered := f.answerAsync(contests.SubmissionRequest{Value: "x", Deadline: farDeadline})
+	if err := waitForABackendBlockedBy(t, holder); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(registrationLockWait + 1500*time.Millisecond)
+	if err := release(); err != nil {
+		t.Fatalf("holder: %v", err)
+	}
+	if err := <-answered; err != nil {
+		t.Fatalf("answer that waited on the activity row = %v, want it recorded", err)
 	}
 }

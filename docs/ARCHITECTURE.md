@@ -1177,9 +1177,14 @@ Notes:
   or DELETE privilege on it. `query_log` is almost append-only — the one
   permitted update writes the result into the row created before execution
   (section 5, item 7). As it grows, monthly partitioning.
+- Every answer is graded and written in one transaction that begins by
+  locking the registration, reading the question again and grading by the
+  answers it finds then, so a later rejudge that rewrites the registration's
+  submissions under the same lock either sees the answer or is seen by it:
+  none lands graded by a list the rejudge has replaced.
 - `total_score` is recounted from the registration's submissions inside the
-  transaction of every correct answer that can change it, under a lock on the
-  registration so concurrent answers cannot each miss the other. The
+  transaction of every correct answer that can change it, under that lock, so
+  concurrent answers cannot each miss the other. The
   leaderboard computes the same total from `submissions` at read time, which
   is what lets it apply a freeze cut-off; `total_score` serves the staff
   roster.
@@ -3061,8 +3066,10 @@ taken before the lock, and the lock would buy nothing.
   scheduler in the Core API: on each tick the replicas compete for an advisory
   lock, and the lock is not held between ticks, so a replica dying moves a
   transition by at most one tick. **The closing guarantee does not depend on
-  the scheduler:** the check `now() < deadline + grace`, against the core
-  database's clock, runs in the same transaction as the insert of the answer,
+  the scheduler:** the check `statement_timestamp() < deadline + grace`, against the core
+  database's clock, runs in the same transaction as the insert of the answer
+  (the statement's own time, since the transaction may wait for the
+  registration's lock first),
   so a late answer is not accepted even with the scheduler dead; the status
   and the events only affect the interface. The transition into `finished` is
   honest by the same measure: the scheduler ends a contest only when
@@ -3144,7 +3151,7 @@ which agrees with it:
   Before `starts_at` the contest is not running for them; at `ends_at` itself
   it is too late. An unset bound is open on that side.
 - At exactly the deadline plus the grace the participant is refused. That is
-  the instant the core database refuses an answer's write (`now() >=
+  the instant the core database refuses an answer's write (`statement_timestamp() >=
   deadline`, with the grace already in the deadline it is handed), so the gate
   never admits what the write would refuse. `contests.Service.Submit` hands
   the write that same instant, from the same helper.

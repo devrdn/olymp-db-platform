@@ -38,10 +38,6 @@
       "meaning": "The archive was asked for faster than one account may ask. Nothing in it changes from one minute to the next, so waiting costs nothing."
     },
     {
-      "code": "attempt_conflict",
-      "meaning": "Too many submissions to this exact question arrived at the same moment for the retry to resolve. Nothing was recorded; submitting again is the right response."
-    },
-    {
       "code": "bonus_needs_points",
       "meaning": "A bonus question removes penalty points, which only points scoring has. Marking a question as a bonus is refused in a winner or ICPC contest, and so is moving a contest with a bonus question to either mode; untick the bonus questions first."
     },
@@ -728,6 +724,10 @@
     {
       "code": "reason_required",
       "meaning": "Blocking or deleting an account has to say why. The reason is stored with the account and read by whoever asks about it later."
+    },
+    {
+      "code": "registration_busy",
+      "meaning": "The participant's registration was locked by another write for longer than an answer waits. Nothing was recorded; submitting again a moment later is the right response, and `Retry-After` says how soon."
     },
     {
       "code": "registration_full",

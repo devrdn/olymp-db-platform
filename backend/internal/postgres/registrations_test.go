@@ -133,8 +133,8 @@ func TestRefreshScoreWaitsForAnAnswerStillBeingWritten(t *testing.T) {
 		if err := repo.RefreshScore(ctx, registrationID); err != nil {
 			return err
 		}
-		var answering int32
-		if err := storage.QuerierFrom(ctx, testPool).QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&answering); err != nil {
+		answering, err := backendPID(ctx)
+		if err != nil {
 			return err
 		}
 		close(answered)
@@ -711,4 +711,13 @@ func TestCountActiveReadsItsPartialIndex(t *testing.T) {
 			t.Errorf("the count does not read registrations_active_idx; plan: %s", raw)
 		}
 	})
+}
+
+func TestLockRefusesToRunOutsideATransaction(t *testing.T) {
+	if testPool == nil {
+		t.Skip("set CORE_DB_DSN to run the database tests")
+	}
+	if err := NewRegistrations(testPool).Lock(t.Context(), uuid.New()); err == nil {
+		t.Error("Lock() outside a transaction = nil, want a refusal")
+	}
 }

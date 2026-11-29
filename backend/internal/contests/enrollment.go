@@ -177,6 +177,13 @@ type RegistrationRepository interface {
 	// EnrolledIn reports which of these contests the user is registered for,
 	// in one query.
 	EnrolledIn(ctx context.Context, userID uuid.UUID, contestIDs []uuid.UUID) (map[uuid.UUID]bool, error)
+	// Lock takes the registration's row lock (FOR NO KEY UPDATE) until the
+	// transaction ends, so whatever else writes this registration's answers,
+	// an answer or a rejudge, waits its turn. Inside a transaction only;
+	// ErrParticipantNotFound when the registration is absent. Only the wait for
+	// this lock is bounded: past it, ErrRegistrationBusy. Later statements of
+	// the transaction are not.
+	Lock(ctx context.Context, registrationID uuid.UUID) error
 	// RefreshScore sets total_score to the points total of the registration's
 	// submissions (§6.1.1), the same total the leaderboard computes. It runs
 	// inside the transaction that wrote the submission, and serialises on the

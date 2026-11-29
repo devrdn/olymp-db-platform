@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devrdn/olymp-db-platform/backend/internal/contests"
 	"github.com/devrdn/olymp-db-platform/backend/internal/platform/storage"
 	"github.com/devrdn/olymp-db-platform/backend/internal/platform/storage/storagetest"
 	"github.com/devrdn/olymp-db-platform/backend/internal/provisioning"
@@ -74,6 +75,18 @@ func txNow(t *testing.T, ctx context.Context) time.Time {
 
 	var now time.Time
 	if err := storage.QuerierFrom(ctx, testPool).QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+		t.Fatalf("read the database clock: %v", err)
+	}
+	return now
+}
+
+// statementNow is the database's statement_timestamp(), which moves within a
+// transaction where txNow's now() does not.
+func statementNow(t *testing.T, ctx context.Context) time.Time {
+	t.Helper()
+
+	var now time.Time
+	if err := storage.QuerierFrom(ctx, testPool).QueryRow(ctx, `SELECT statement_timestamp()`).Scan(&now); err != nil {
 		t.Fatalf("read the database clock: %v", err)
 	}
 	return now
@@ -207,32 +220,13 @@ func gameStores(builds *GameInstances) provisioning.GameStores {
 // fails the test instead of passing on timing.
 func raceOnTwoConnections(t *testing.T, hold, wait func(context.Context) error, waitsIn string) error {
 	t.Helper()
-	uow := storage.NewUnitOfWork(testPool)
-
-	held, holdDone := make(chan error, 1), make(chan error, 1)
-	release := make(chan struct{})
-	releaseOnce := sync.OnceFunc(func() { close(release) })
-	t.Cleanup(releaseOnce) // a failed wait must not leave hold's transaction open
-	go func() {
-		holdDone <- uow.Do(context.Background(), func(ctx context.Context) error {
-			err := hold(ctx)
-			held <- err
-			if err != nil {
-				return err
-			}
-			<-release
-			return nil
-		})
-	}()
-	if err := <-held; err != nil {
-		t.Fatalf("the operation holding the row = %v", err)
-	}
+	release := holdTransaction(t, hold)
 
 	pid, waitDone := make(chan int32, 1), make(chan error, 1)
 	go func() {
-		waitDone <- uow.Do(context.Background(), func(ctx context.Context) error {
-			var backend int32
-			if err := storage.QuerierFrom(ctx, testPool).QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&backend); err != nil {
+		waitDone <- storage.NewUnitOfWork(testPool).Do(context.Background(), func(ctx context.Context) error {
+			backend, err := backendPID(ctx)
+			if err != nil {
 				pid <- 0
 				return err
 			}
@@ -263,8 +257,7 @@ func raceOnTwoConnections(t *testing.T, hold, wait func(context.Context) error, 
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	releaseOnce()
-	if err := <-holdDone; err != nil {
+	if err := release(); err != nil {
 		t.Fatalf("commit the operation holding the row: %v", err)
 	}
 	return <-waitDone
@@ -276,4 +269,99 @@ func normalised(p sqlpolicy.Policy) sqlpolicy.Policy {
 		p.WritableTables = nil
 	}
 	return p
+}
+
+// answerFixture is a registration with a question in a throwaway contest, and
+// what a test needs to write an answer the way contests.Service.Submit does.
+type answerFixture struct {
+	uow            storage.UnitOfWork
+	registrations  *Registrations
+	registrationID uuid.UUID
+	question       contests.Question
+}
+
+func makeAnswerFixture(t *testing.T) answerFixture {
+	t.Helper()
+	if testPool == nil {
+		t.Skip("set CORE_DB_DSN to run the database tests")
+	}
+	ctx := t.Context()
+	author := makeUser(t, ctx, "author-"+uuid.NewString()[:8])
+	student := makeUser(t, ctx, "student-"+uuid.NewString()[:8])
+	contestID := makeContest(t, ctx, author.ID)
+	t.Cleanup(func() {
+		clean, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, _ = testPool.Exec(clean, `DELETE FROM contests WHERE id = $1`, contestID)
+	})
+	f := answerFixture{
+		uow:            storage.NewUnitOfWork(testPool),
+		registrations:  NewRegistrations(testPool),
+		registrationID: makeRegistration(t, ctx, contestID, student.ID),
+	}
+	if err := f.uow.Do(ctx, func(ctx context.Context) error {
+		var err error
+		f.question, err = NewQuestions(testPool).Create(ctx, contests.Question{ContestID: contestID, Kind: contests.KindText, IsVisible: true})
+		return err
+	}); err != nil {
+		t.Fatalf("create the question: %v", err)
+	}
+	return f
+}
+
+// answerAsync locks the registration and inserts req for it in one
+// transaction, as an answer does, and delivers the transaction's error.
+func (f answerFixture) answerAsync(req contests.SubmissionRequest) <-chan error {
+	req.RegistrationID, req.QuestionID = f.registrationID, f.question.ID
+	done := make(chan error, 1)
+	go func() {
+		done <- f.uow.Do(context.Background(), func(ctx context.Context) error {
+			if err := f.registrations.Lock(ctx, f.registrationID); err != nil {
+				return err
+			}
+			_, err := NewSubmissions(testPool).Insert(ctx, req)
+			return err
+		})
+	}()
+	return done
+}
+
+// holdTransaction runs hold in a transaction of its own and keeps it open
+// until release, which commits it and returns its error. It fails the test if
+// hold fails, instead of waiting on a transaction that never started. Cleanup
+// releases it too, so a test that fails before release leaves no transaction
+// for TestMain's pool.Close to wait on. hold runs on another goroutine: it
+// returns its errors and never fails the test itself.
+func holdTransaction(t *testing.T, hold func(ctx context.Context) error) (release func() error) {
+	t.Helper()
+	ready := make(chan struct{})
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- storage.NewUnitOfWork(testPool).Do(context.Background(), func(ctx context.Context) error {
+			if err := hold(ctx); err != nil {
+				return err
+			}
+			close(ready)
+			<-stop
+			return nil
+		})
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("the transaction to hold failed: %v", err)
+	}
+	release = sync.OnceValue(func() error {
+		close(stop)
+		return <-done
+	})
+	t.Cleanup(func() { _ = release() })
+	return release
+}
+
+func backendPID(ctx context.Context) (int32, error) {
+	var pid int32
+	err := storage.QuerierFrom(ctx, testPool).QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid)
+	return pid, err
 }

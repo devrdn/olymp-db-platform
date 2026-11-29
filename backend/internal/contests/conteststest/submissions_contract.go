@@ -16,8 +16,9 @@ type SubmissionTarget struct {
 	Repo           contests.SubmissionRepository
 	RegistrationID uuid.UUID
 	QuestionID     uuid.UUID
-	// Now is the store's clock. The deadline is checked against it, not the
-	// caller's, so the contract states the boundary in its terms.
+	// Now is the store's clock, read when called. The deadline is checked
+	// against it, not the caller's, so the contract states the boundary in its
+	// terms; a store whose clock keeps moving is read before and after a write.
 	Now func() time.Time
 }
 
@@ -54,6 +55,7 @@ func SubmissionRepositoryContract(t *testing.T, each func(t *testing.T, run func
 
 	t.Run("returns the row it wrote", func(t *testing.T) {
 		each(t, func(ctx context.Context, target SubmissionTarget) {
+			before := target.Now()
 			req := request(target, "the gardener")
 			req.IsCorrect = true
 			req.Points = 7
@@ -69,8 +71,8 @@ func SubmissionRepositoryContract(t *testing.T, each func(t *testing.T, run func
 			if got.Value != "the gardener" || !got.IsCorrect || got.PointsAwarded != 7 || got.AttemptNo != 1 {
 				t.Errorf("got %+v, want value %q, correct, 7 points, attempt 1", got, "the gardener")
 			}
-			if want := target.Now(); !got.SubmittedAt.Equal(want) {
-				t.Errorf("SubmittedAt = %v, want the store's own clock, %v", got.SubmittedAt, want)
+			if after := target.Now(); got.SubmittedAt.Before(before) || got.SubmittedAt.After(after) {
+				t.Errorf("SubmittedAt = %v, want the store's own clock, between %v and %v", got.SubmittedAt, before, after)
 			}
 		})
 	})
@@ -137,15 +139,18 @@ func SubmissionRepositoryContract(t *testing.T, each func(t *testing.T, run func
 		})
 	})
 
+	// A moving clock has no instant a test can hit exactly: a store whose
+	// clock moves is held only to refusing an instant it has already passed,
+	// and only a fixed-clock store pins the strict boundary itself.
 	t.Run("refuses at the deadline itself, not only after it", func(t *testing.T) {
 		each(t, func(ctx context.Context, target SubmissionTarget) {
-			// Microseconds, the finest instant PostgreSQL stores.
 			at := target.Now().Truncate(time.Microsecond)
-			onTime := request(target, "just in time")
-			onTime.Deadline = at
-			refused(t, ctx, target, onTime, contests.ErrDeadlinePassed)
+			late := request(target, "too late")
+			late.Deadline = at
+			refused(t, ctx, target, late, contests.ErrDeadlinePassed)
 
-			onTime.Deadline = at.Add(time.Microsecond)
+			onTime := request(target, "just in time")
+			onTime.Deadline = at.Add(time.Hour)
 			insert(t, ctx, target, onTime)
 		})
 	})

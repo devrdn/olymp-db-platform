@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"net/netip"
 	"strings"
 	"time"
@@ -24,14 +23,16 @@ var (
 	// questions too; "not shown" and "not answerable" are separate decisions
 	// (§6.1). A late answer gets ErrDeadlinePassed (standing.go) instead.
 	ErrQuestionClosed = errors.New("this question is closed")
-	// ErrAttemptConflict is the loser of two concurrent submissions that
-	// computed the same attempt number; UNIQUE (registration_id, question_id,
-	// attempt_no) let only one land. Submit retries on it, so a caller never
-	// sees it bare and no HTTP handler maps it.
+	// ErrAttemptConflict is an attempt number another write took first,
+	// refused by UNIQUE (registration_id, question_id, attempt_no). Submit
+	// writes under the registration's lock, which leaves no such race; the
+	// constraint stays as the defence of the numbering, and a conflict is an
+	// invariant broken, answered as an internal error.
 	ErrAttemptConflict = errors.New("lost the race for this attempt number")
-	// ErrTooManyAttemptConflicts is what a caller sees once every retry has
-	// lost the race. It is participant-facing: resubmitting is the remedy.
-	ErrTooManyAttemptConflicts = errors.New("too many concurrent submissions to this question; try again")
+	// ErrRegistrationBusy is a registration whose lock another writer held for
+	// the whole bounded wait (RegistrationRepository.Lock). Nothing was
+	// recorded; sending the answer again is the remedy.
+	ErrRegistrationBusy = errors.New("the registration is busy")
 	// ErrQuestionNotOpen is a question not reachable yet: progression is
 	// sequential (§6.1.1), an earlier question is not closed and the
 	// participant never reached this one. The server enforces this; hiding
@@ -48,29 +49,6 @@ var (
 // answers are a phrase at most, and the value is stored unbounded in
 // submissions.value on every attempt.
 const maxAnswerRunes = 1000
-
-// maxAttemptRetries bounds Submit's retries after ErrAttemptConflict. The
-// unique constraint lets one of k simultaneous submissions win per round, so
-// the k-th needs up to k tries; past this bound Submit returns
-// ErrTooManyAttemptConflicts rather than keep contending for the same tuple.
-const maxAttemptRetries = 5
-
-// attemptBackoffBase is the first retry delay, doubled per retry and jittered
-// (attemptBackoff), so a burst of losers does not retry in lockstep.
-const attemptBackoffBase = 4 * time.Millisecond
-
-// attemptBackoff is the delay before retry attempt+1: exponential, jittered by
-// up to half.
-//
-// The jitter is scheduling, not secrecy: predicting it only lets someone
-// collide on purpose, which they can already do, and the unique constraint
-// settles it either way. A cryptographic source would buy nothing and can
-// fail, which a retry delay must not.
-func attemptBackoff(attempt int) time.Duration {
-	base := attemptBackoffBase << uint(attempt) // #nosec G115 -- attempt is bounded by maxAttemptRetries
-	// #nosec G404 -- jitter for a retry delay, not a security decision; see above.
-	return base/2 + time.Duration(rand.Int64N(int64(base/2)+1))
-}
 
 // Submission is one participant's answer, as recorded.
 type Submission struct {
@@ -99,7 +77,8 @@ type SubmissionRequest struct {
 	// cannot disagree.
 	Points int
 	// PenaltyPerAttempt is the points each committed wrong attempt costs,
-	// precomputed by Submit (zero when the scoring mode ignores it).
+	// computed by submitOnce from the question it reads under the lock (zero
+	// when the scoring mode ignores it).
 	PenaltyPerAttempt int
 	// Deadline is the participant's deadline plus grace (Gate.closesAt).
 	// Insert refuses at or after it, checked against its own clock in the
@@ -121,9 +100,9 @@ type SubmissionRepository interface {
 	// req.Deadline, nothing is inserted and ErrQuestionClosed or
 	// ErrDeadlinePassed is returned (deadline first when both apply).
 	//
-	// Two overlapping calls that compute the same attempt number are settled
-	// by UNIQUE (registration_id, question_id, attempt_no): the loser gets
-	// ErrAttemptConflict. When req.IsCorrect, points_awarded is req.Points
+	// The caller holds the registration's lock (RegistrationRepository.Lock),
+	// so no other call computes the same attempt number; one that did would
+	// get ErrAttemptConflict. When req.IsCorrect, points_awarded is req.Points
 	// minus req.PenaltyPerAttempt per committed attempt, floored at zero, from
 	// the same snapshot as the attempt number (§6.1.1).
 	Insert(ctx context.Context, req SubmissionRequest) (Submission, error)
@@ -162,10 +141,13 @@ type SubmitOutcome struct {
 // Submit records one participant's answer to one question, grades it and, if
 // it is worth anything, updates their score.
 //
-// Grading happens once, before the write, and is not repeated on retry: it
-// depends only on q and cmd.Value. The points a correct answer earns depend on
-// how many wrong attempts already landed (§6.1.1), so Insert computes them
-// atomically along with the attempt number.
+// The refusals that cost no attempt (unknown question, not open, not a
+// choice) are decided from a first read of the question. The grading is not:
+// submitOnce locks the registration, reads the question again and grades by
+// the answers it finds then, so a rejudge that committed while this answer
+// waited is the list it is graded by. The points a correct answer earns
+// depend on how many wrong attempts already landed (§6.1.1), so Insert
+// computes them atomically along with the attempt number.
 func (s *Service) Submit(ctx context.Context, cmd SubmitCommand) (SubmitOutcome, error) {
 	// Gate first: a refused participant learns nothing about which questions
 	// exist, and nothing is started.
@@ -176,14 +158,9 @@ func (s *Service) Submit(ctx context.Context, cmd SubmitCommand) (SubmitOutcome,
 		return SubmitOutcome{}, fmt.Errorf("%w: at most %d characters", ErrAnswerTooLong, maxAnswerRunes)
 	}
 
-	q, err := s.questions.ByID(ctx, cmd.QuestionID)
+	q, err := s.questionOf(ctx, cmd.Contest.ID, cmd.QuestionID)
 	if err != nil {
 		return SubmitOutcome{}, err
-	}
-	// Another contest's question is "not found", so one contest's questions
-	// cannot be probed through another's endpoint.
-	if q.ContestID != cmd.Contest.ID {
-		return SubmitOutcome{}, ErrQuestionNotFound
 	}
 	// A hidden question is graded like a visible one: ByID never filters on
 	// IsVisible, and "not shown" is not "not answerable" (§6.1).
@@ -210,8 +187,7 @@ func (s *Service) Submit(ctx context.Context, cmd SubmitCommand) (SubmitOutcome,
 		return SubmitOutcome{}, err
 	}
 
-	// The write refuses at the same instant as the gate (Gate.closesAt),
-	// computed once outside the retry loop.
+	// The write refuses at the same instant as the gate (Gate.closesAt).
 	//
 	// A Start that reported success but left the clock pending has no
 	// deadline; fail closed rather than let them start forever.
@@ -221,32 +197,16 @@ func (s *Service) Submit(ctx context.Context, cmd SubmitCommand) (SubmitOutcome,
 	}
 	writeDeadline := s.gate.closesAt(deadline)
 
-	correct := s.grade(ctx, q, cmd.Value)
-	points := awardablePoints(q, cmd.Contest)
-	penaltyPerAttempt := penaltyAmount(q, cmd.Contest)
-	scores := correct && (points > 0 || bonusCredit(q, cmd.Contest) > 0)
-
-	var result Submission
-	for attempt := 0; ; attempt++ {
-		result, err = s.submitOnce(ctx, participant.ID, q, cmd.Value, correct, scores, points, penaltyPerAttempt, writeDeadline)
-		if !errors.Is(err, ErrAttemptConflict) {
-			break
-		}
-		if attempt >= maxAttemptRetries {
-			return SubmitOutcome{}, fmt.Errorf("%w: lost the attempt race %d times in a row: %w",
-				ErrTooManyAttemptConflicts, maxAttemptRetries+1, err)
-		}
-		s.sleep(attemptBackoff(attempt))
-	}
+	result, q, err := s.submitOnce(ctx, cmd, participant.ID, writeDeadline)
 	if err != nil {
 		return SubmitOutcome{}, err
 	}
 
 	return SubmitOutcome{
-		Correct:           correct,
+		Correct:           result.IsCorrect,
 		PointsAwarded:     result.PointsAwarded,
 		AttemptsRemaining: attemptsRemaining(q.MaxAttempts, result.AttemptNo),
-		Closed:            isClosed(q.MaxAttempts, AttemptStats{Attempts: result.AttemptNo, Correct: correct}),
+		Closed:            isClosed(q.MaxAttempts, AttemptStats{Attempts: result.AttemptNo, Correct: result.IsCorrect}),
 	}, nil
 }
 
@@ -331,41 +291,52 @@ func bonusCredit(q Question, c Contest) int {
 	return q.Points
 }
 
-// submitOnce writes one attempt; Insert's single statement does the deadline
-// check, attempt number and penalty (§8, §6.1.1). On ErrAttemptConflict
-// nothing has taken effect and Submit calls it again.
+// submitOnce grades and writes one attempt in one transaction: it locks the
+// registration, reads the question again, grades by the answers that read
+// holds, inserts the row and, for an answer that scores, recounts the total.
+// Insert's single statement does the deadline check, attempt number and
+// penalty (§8, §6.1.1). It returns the question as read under the lock, for
+// the outcome's attempt limits.
 //
-// Only an answer that scores (correct, and worth points or bonus credit)
-// needs a transaction, since only it can change the score. Any other answer
-// skips the transaction and its extra COMMIT round trip.
-func (s *Service) submitOnce(ctx context.Context, registrationID uuid.UUID, q Question, value string, correct, scores bool, points, penaltyPerAttempt int, deadline time.Time) (Submission, error) {
-	req := SubmissionRequest{
-		RegistrationID:    registrationID,
-		QuestionID:        q.ID,
-		Value:             value,
-		IsCorrect:         correct,
-		Points:            points,
-		PenaltyPerAttempt: penaltyPerAttempt,
-		Deadline:          deadline,
-		MaxAttempts:       q.MaxAttempts,
-	}
-
-	if !scores {
-		return s.submissions.Insert(ctx, req)
-	}
-
-	// Refreshed even when the penalty consumed the face value: the penalty
-	// points it adds may be what a solved bonus was waiting to remove.
-	var result Submission
+// The lock is what a rejudge takes on the same registration, so an answer is
+// written either before the rejudge, and the rejudge regrades it, or after,
+// and it is graded by the new answers.
+func (s *Service) submitOnce(ctx context.Context, cmd SubmitCommand, registrationID uuid.UUID, deadline time.Time) (Submission, Question, error) {
+	var (
+		result Submission
+		q      Question
+	)
 	err := s.uow.Do(ctx, func(ctx context.Context) error {
+		if err := s.registrations.Lock(ctx, registrationID); err != nil {
+			return err
+		}
 		var err error
-		result, err = s.submissions.Insert(ctx, req)
+		if q, err = s.questionOf(ctx, cmd.Contest.ID, cmd.QuestionID); err != nil {
+			return err
+		}
+		correct := s.grade(ctx, q, cmd.Value)
+		points := awardablePoints(q, cmd.Contest)
+		result, err = s.submissions.Insert(ctx, SubmissionRequest{
+			RegistrationID:    registrationID,
+			QuestionID:        q.ID,
+			Value:             cmd.Value,
+			IsCorrect:         correct,
+			Points:            points,
+			PenaltyPerAttempt: penaltyAmount(q, cmd.Contest),
+			Deadline:          deadline,
+			MaxAttempts:       q.MaxAttempts,
+		})
 		if err != nil {
 			return err
 		}
+		if !correct || (points == 0 && bonusCredit(q, cmd.Contest) == 0) {
+			return nil
+		}
+		// Refreshed even when the penalty consumed the face value: the penalty
+		// points it adds may be what a solved bonus was waiting to remove.
 		return s.registrations.RefreshScore(ctx, registrationID)
 	})
-	return result, err
+	return result, q, err
 }
 
 // matchAnswer reports whether value satisfies one reference answer, by its
@@ -397,9 +368,9 @@ func matchAnswer(a Answer, value string) (bool, error) {
 // grade reports whether value matches any reference answer of q; several rows
 // per question cover spelling variants.
 //
-// Patterns are not cached: answers cannot change while a contest runs
-// (Contest.ContentEditable), and recompiling a handful of short patterns costs
-// microseconds next to a submission's database round trips.
+// Patterns are not cached: recompiling a handful of short patterns costs
+// microseconds next to a submission's database round trips, and a rejudge can
+// replace the answers between two submissions.
 //
 // A pattern that fails to compile (Validate already rejects these) counts as no
 // match rather than a 500 for everyone reaching the question. It is logged by

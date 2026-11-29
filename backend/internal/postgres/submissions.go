@@ -40,32 +40,33 @@ func (r *Submissions) querier(ctx context.Context) storage.Querier {
 // bigint because Points * PenaltyPerAttempt * attempts can overflow int4 at
 // values contests.Question.Validate allows.
 //
-// The deadline is compared with the database's now(), never this process's
-// clock. Inside contests.Service.submitOnce's transaction, now() is the
-// transaction start; Insert is that transaction's first statement, so now()
-// precedes the write by one round trip at most.
+// The deadline is compared with the database's statement_timestamp(), never
+// this process's clock and never now(): contests.Service.submitOnce's
+// transaction may wait for the registration's lock before Insert runs, and
+// now() would be the start of that wait.
 //
 // The filter is served by the UNIQUE (registration_id, question_id,
 // attempt_no) index (CLAUDE.md rule 7).
 //
 // Race safety: under READ COMMITTED the HAVING clause sees only committed
 // rows, so a write happens only when the committed count is below
-// MaxAttempts, and it takes the next number after the committed maximum. Two
-// statements that compute the same number collide on the UNIQUE constraint;
-// the second waits for the first and then fails with a unique violation,
-// returned as contests.ErrAttemptConflict. Attempt numbers are therefore
-// always 1..N with N <= MaxAttempts.
+// MaxAttempts, and it takes the next number after the committed maximum.
+// Callers hold the registration's lock, so no two statements compute the same
+// number; were two to, the UNIQUE constraint makes the second wait for the
+// first and fail with a unique violation, returned as
+// contests.ErrAttemptConflict. Attempt numbers are therefore always 1..N with
+// N <= MaxAttempts.
 func (r *Submissions) Insert(ctx context.Context, req contests.SubmissionRequest) (contests.Submission, error) {
 	row := r.querier(ctx).QueryRow(ctx, `
 		INSERT INTO submissions (registration_id, question_id, attempt_no, value, is_correct, points_awarded, submitted_at)
 		SELECT $1, $2, COALESCE(MAX(s.attempt_no), 0) + 1, $3, $4,
 		       CASE WHEN $4 THEN GREATEST(0, $5::int - COALESCE(MAX(s.attempt_no), 0)::bigint * $6::int) ELSE 0 END,
-		       now()
+		       statement_timestamp()
 		FROM submissions s
 		WHERE s.registration_id = $1 AND s.question_id = $2
 		HAVING COUNT(*) FILTER (WHERE s.is_correct) = 0
 		   AND ($7::int IS NULL OR COUNT(*) < $7::int)
-		   AND now() < $8::timestamptz
+		   AND statement_timestamp() < $8::timestamptz
 		RETURNING id, registration_id, question_id, attempt_no, value, is_correct, points_awarded, submitted_at`,
 		req.RegistrationID, req.QuestionID, req.Value, req.IsCorrect, req.Points, req.PenaltyPerAttempt, req.MaxAttempts, req.Deadline)
 
@@ -80,8 +81,8 @@ func (r *Submissions) Insert(ctx context.Context, req contests.SubmissionRequest
 	case err != nil:
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
-			// Lost the race for this attempt number; contests.Service.Submit
-			// retries from a fresh read.
+			// Only a write that skipped the registration's lock can lose
+			// the race for this attempt number.
 			return contests.Submission{}, contests.ErrAttemptConflict
 		}
 		return contests.Submission{}, fmt.Errorf("insert submission: %w", err)
@@ -93,7 +94,7 @@ func (r *Submissions) Insert(ctx context.Context, req contests.SubmissionRequest
 // priority over a closed question.
 func (r *Submissions) explainRefusal(ctx context.Context, deadline time.Time) error {
 	var passed bool
-	if err := r.querier(ctx).QueryRow(ctx, `SELECT now() >= $1::timestamptz`, deadline).Scan(&passed); err != nil {
+	if err := r.querier(ctx).QueryRow(ctx, `SELECT statement_timestamp() >= $1::timestamptz`, deadline).Scan(&passed); err != nil {
 		return fmt.Errorf("check whether the deadline had passed: %w", err)
 	}
 	if passed {

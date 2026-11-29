@@ -579,9 +579,10 @@ var contestsErrors = joined(errorTable{
 	// open is a 409, a fact about its state.
 	{err: contests.ErrQuestionNotOpen, status: http.StatusConflict, code: codeQuestionNotOpen,
 		message: "A question ordered before this one is not closed yet"},
-	// Running out of retries is momentary, not an outage: 409, try again.
-	{err: contests.ErrTooManyAttemptConflicts, status: http.StatusConflict, code: codeAttemptConflict,
-		message: "Too many submissions to this question arrived at once; try again"},
+	// Another writer held the registration past the bounded wait; the answer
+	// was not recorded and a moment later it will be.
+	{err: contests.ErrRegistrationBusy, status: http.StatusServiceUnavailable, code: codeRegistrationBusy,
+		message: "The answer could not be recorded just now; try again in a moment", retryAfter: time.Second},
 }, standingErrors)
 
 // notPublishableMessage is what an unready contest is told, with or without the

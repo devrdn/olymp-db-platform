@@ -2659,8 +2659,8 @@ const ro = {
       "Această întrebare este deja răspunsă corect sau toate încercările au fost folosite.",
     deadline_passed:
       "Termenul dumneavoastră pentru această olimpiadă a expirat.",
-    attempt_conflict:
-      "Prea multe încercări la această întrebare au sosit deodată. Încercați din nou.",
+    registration_busy:
+      "Răspunsul dumneavoastră nu a putut fi înregistrat acum. Încercați din nou peste un moment.",
     question_not_open:
       "Această olimpiadă răspunde la întrebări în ordine. Răspundeți mai întâi la cea anterioară.",
     too_many_connections:

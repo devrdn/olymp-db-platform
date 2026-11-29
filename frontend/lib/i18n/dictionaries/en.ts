@@ -2895,8 +2895,8 @@ const en = {
       "This question is already answered correctly, or every attempt is used.",
     deadline_passed:
       "Your own deadline for this contest has passed.",
-    attempt_conflict:
-      "Too many attempts at this question arrived at once. Try again.",
+    registration_busy:
+      "Your answer could not be recorded just now. Try again in a moment.",
     question_not_open:
       "This contest answers questions in order. Answer the earlier one first.",
     too_many_connections:

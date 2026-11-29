@@ -767,7 +767,8 @@ sequenceDiagram
     S->>S: participation gate again, at most 1000 characters, question in this contest
     S->>DB: sequential mode - is the question open to the participant
     S->>S: a choice must name an option, record the start (an individual clock starts with it)
-    S->>S: writeDeadline is Deadline plus deadline grace, grade once
+    S->>S: writeDeadline is Deadline plus deadline grace
+    S->>DB: lock the registration, read the question again and grade by it
     S->>DB: Submissions.Insert - attempt number, cap, now() before deadline, points minus penalty
     opt correct and worth points
         S->>DB: RefreshScore - recount the total, in the same transaction
@@ -792,9 +793,12 @@ sequenceDiagram
   computes the attempt number from committed history, refuses once the
   question is answered correctly or `max_attempts` is spent
   (`ErrQuestionClosed`) or at `now() >= deadline` (`ErrDeadlinePassed`, which
-  wins when both apply), and sets `points_awarded`. Two concurrent attempts
-  with the same number collide on `UNIQUE (registration_id, question_id,
-  attempt_no)`; `Submit` retries up to five times with jittered backoff.
+  wins when both apply), and sets `points_awarded`. It runs under the
+  registration's lock (`Registrations.Lock`, waited for three seconds at
+  most, then 503 `registration_busy`), so two answers of one registration
+  never compute the same attempt number; `UNIQUE (registration_id,
+  question_id, attempt_no)` stays as the defence, and a collision would be an
+  internal error.
 - Penalties: `penaltyAmount` is `points * penalty_pct / 100` per wrong
   attempt, zero under `winner` and `icpc` scoring and for a bonus question;
   `points_awarded` is floored at zero.

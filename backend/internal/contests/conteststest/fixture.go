@@ -148,9 +148,7 @@ func NewFixture() *Fixture {
 		Now:           func() time.Time { return f.Now },
 		Gate:          f.Gate,
 		// Quiet, so defensive log lines do not flood test output.
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		// Forced retries (ConflictsRemaining) need no real backoff.
-		Sleep:           func(time.Duration) {},
+		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		DefaultGraceMin: FixtureDefaultGraceMin,
 		PoolTrigger:     f.PoolTrigger,
 	}

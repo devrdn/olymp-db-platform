@@ -922,6 +922,9 @@ type Registrations struct {
 	// StartCalls counts Start calls, written or not, so a test can show a
 	// participant already started costs no call at all.
 	StartCalls int
+	// OnLock runs inside Lock once the registration is found, standing in for
+	// a writer that committed while the caller waited for the lock.
+	OnLock func(registrationID uuid.UUID)
 	// Scores is what RefreshScore recounts from; the fixture wires it.
 	Scores *Scores
 }
@@ -1133,16 +1136,37 @@ func (r *Registrations) finishActive(contestID uuid.UUID, now time.Time, stamp b
 	return users
 }
 
+// Lock refuses outside a unit of work and reports an absent registration, as
+// the real one does. There is nothing to hold: the fake runs one caller at a
+// time, so a test that needs a concurrent writer sets OnLock, which runs on
+// each call to Lock but not on RefreshScore's own hold of the same lock.
+func (r *Registrations) Lock(ctx context.Context, registrationID uuid.UUID) error {
+	if err := r.hold(ctx, registrationID); err != nil {
+		return err
+	}
+	if r.OnLock != nil {
+		r.OnLock(registrationID)
+	}
+	return nil
+}
+
+func (r *Registrations) hold(ctx context.Context, registrationID uuid.UUID) error {
+	if !inTx(ctx) {
+		return errors.New("locking a registration must run inside a transaction")
+	}
+	if _, ok := r.byID[registrationID]; !ok {
+		return contests.ErrParticipantNotFound
+	}
+	return nil
+}
+
 // RefreshScore mirrors the real recount from the stores Scores reads. It
 // refuses outside a unit of work, where the real one could not hold its lock.
 func (r *Registrations) RefreshScore(ctx context.Context, registrationID uuid.UUID) error {
-	if !inTx(ctx) {
-		return errors.New("refreshing a score must run inside a transaction")
+	if err := r.hold(ctx, registrationID); err != nil {
+		return err
 	}
-	p, ok := r.byID[registrationID]
-	if !ok {
-		return contests.ErrParticipantNotFound
-	}
+	p := r.byID[registrationID]
 	if r.Scores == nil {
 		return errors.New("Registrations.Scores is not wired")
 	}
@@ -1270,14 +1294,14 @@ func (r *Attempts) ForRegistration(_ context.Context, registrationID uuid.UUID) 
 //
 // It cannot reproduce the unique-constraint race between two transactions;
 // that is tested in internal/postgres/submissions_test.go. ConflictsRemaining
-// drives Submit's retry loop without a second goroutine.
+// stands in for it without a second goroutine.
 type Submissions struct {
 	byKey map[submissionKey][]contests.Submission
 	// Clock is what Insert checks req.Deadline against; nil is the wall clock.
 	Clock func() time.Time
 	// ConflictsRemaining makes the next n Insert calls return
-	// ErrAttemptConflict without writing, as if they lost the attempt-number
-	// race.
+	// ErrAttemptConflict without writing, as a write that skipped the
+	// registration's lock and lost the attempt-number race would.
 	ConflictsRemaining int
 	// Requests is every request Insert received, in order, refused or not.
 	Requests []contests.SubmissionRequest

@@ -365,7 +365,7 @@ describe("the questions panel", () => {
 
   // These refusals say "try again", so the typed text must still be there.
   test("a refusal that says try again leaves what the student typed in the field", async () => {
-    answer.current = { kind: "refused", code: "attempt_conflict" };
+    answer.current = { kind: "refused", code: "registration_busy" };
     render(<QuestionsPanel locale="en" contestId="c1" items={[entry()]} dict={en} />);
 
     await submit("the gardener");

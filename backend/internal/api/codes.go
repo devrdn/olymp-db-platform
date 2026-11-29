@@ -396,8 +396,8 @@ var (
 		"This question can no longer be answered by this participant: they already answered it correctly, or every attempt is spent.")
 	codeDeadlinePassed = httpx.NewCode("deadline_passed",
 		"The participant's own deadline has passed, checked against the core database's own clock at the moment the answer was written — independent of whether the contest's status has caught up to it yet.")
-	codeAttemptConflict = httpx.NewCode("attempt_conflict",
-		"Too many submissions to this exact question arrived at the same moment for the retry to resolve. Nothing was recorded; submitting again is the right response.")
+	codeRegistrationBusy = httpx.NewCode("registration_busy",
+		"The participant's registration was locked by another write for longer than an answer waits. Nothing was recorded; submitting again a moment later is the right response, and `Retry-After` says how soon.")
 	codeQuestionNotOpen = httpx.NewCode("question_not_open",
 		"The contest answers questions in sequence and a question ordered before this one is not closed yet — not answered correctly, and not out of attempts. Answer the earlier one first.")
 

@@ -98,9 +98,6 @@ type ServiceConfig struct {
 	Gate *Gate
 	// Logger reports a reference answer whose regex does not compile.
 	Logger *slog.Logger
-	// Sleep is the backoff between attempt-number race retries; tests set a
-	// no-op. Defaults to time.Sleep.
-	Sleep func(time.Duration)
 	// DefaultGraceMin is the installation's GAME_INSTANCE_GRACE_MIN, the
 	// grace in force while a contest's Settings.GracePeriodMin is zero.
 	// ExtendGrace compares against it because the reclaim sweep falls back
@@ -134,7 +131,6 @@ type Service struct {
 	now             func() time.Time
 	gate            *Gate
 	log             *slog.Logger
-	sleep           func(time.Duration)
 	defaultGraceMin int
 	poolTrigger     PoolTrigger
 	trustedDomain   string
@@ -163,10 +159,6 @@ func NewService(cfg ServiceConfig) *Service {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
-	sleep := cfg.Sleep
-	if sleep == nil {
-		sleep = time.Sleep
-	}
 	return &Service{
 		contests:        cfg.Contests,
 		stories:         cfg.Stories,
@@ -189,7 +181,6 @@ func NewService(cfg ServiceConfig) *Service {
 		now:             now,
 		gate:            cfg.Gate,
 		log:             log,
-		sleep:           sleep,
 		defaultGraceMin: cfg.DefaultGraceMin,
 		poolTrigger:     cfg.PoolTrigger,
 	}

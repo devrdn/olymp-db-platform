@@ -15,6 +15,7 @@ import (
 	"github.com/devrdn/olymp-db-platform/backend/internal/users"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -343,17 +344,71 @@ func (r *Registrations) Start(ctx context.Context, registrationID uuid.UUID, now
 	}
 }
 
+// registrationLockWait bounds the wait for another writer's hold on a
+// registration: long enough for an answer or a rejudge batch to finish, short
+// enough that a stuck holder is refused as busy and frees the waiter's
+// connection well inside the pool's statement timeout.
+const registrationLockWait = 3 * time.Second
+
+const lockRegistrationSQL = `SELECT 1 FROM registrations WHERE id = $1 FOR NO KEY UPDATE`
+
+// Lock takes the registration's row lock for the rest of the transaction,
+// waiting at most registrationLockWait.
+//
+// The bound covers the lock statement only: lock_timeout is set for it and put
+// back right after. Later statements of the answer (the insert's trigger
+// writes registration_activity, which the query journal and the monitor write
+// without this lock) wait as they always did, and a timeout there is not a
+// busy registration.
+func (r *Registrations) Lock(ctx context.Context, registrationID uuid.UUID) error {
+	if err := requireRegistrationTx(ctx); err != nil {
+		return err
+	}
+	querier := r.querier(ctx)
+	var previous string
+	var found bool
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT current_setting('lock_timeout')`).QueryRow(func(row pgx.Row) error { return row.Scan(&previous) })
+	batch.Queue(`SELECT set_config('lock_timeout', $1, true)`, registrationLockWait.String()).Exec(func(pgconn.CommandTag) error { return nil })
+	batch.Queue(lockRegistrationSQL, registrationID).Exec(func(tag pgconn.CommandTag) error {
+		found = tag.RowsAffected() > 0
+		return nil
+	})
+	err := querier.SendBatch(ctx, batch).Close()
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == lockNotAvailable {
+		return contests.ErrRegistrationBusy
+	}
+	if err != nil {
+		return fmt.Errorf("lock the registration: %w", err)
+	}
+	if _, err := querier.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, previous); err != nil {
+		return fmt.Errorf("restore the lock timeout after locking the registration: %w", err)
+	}
+	if !found {
+		return contests.ErrParticipantNotFound
+	}
+	return nil
+}
+
+func requireRegistrationTx(ctx context.Context) error {
+	if !storage.InTx(ctx) {
+		return errors.New("locking a registration must run inside a transaction")
+	}
+	return nil
+}
+
 // RefreshScore sets total_score to scoreTotal over the registration's
 // submissions. The lock is a statement of its own: under READ COMMITTED the
 // recount then takes its snapshot after a concurrent answer's transaction has
 // committed, where folded into one UPDATE it would read the snapshot from
 // before the wait. A recount that changes nothing writes nothing.
 func (r *Registrations) RefreshScore(ctx context.Context, registrationID uuid.UUID) error {
-	if !storage.InTx(ctx) {
-		return errors.New("refreshing a score must run inside a transaction")
+	if err := requireRegistrationTx(ctx); err != nil {
+		return err
 	}
 	querier := r.querier(ctx)
-	tag, err := querier.Exec(ctx, `SELECT 1 FROM registrations WHERE id = $1 FOR NO KEY UPDATE`, registrationID)
+	tag, err := querier.Exec(ctx, lockRegistrationSQL, registrationID)
 	if err != nil {
 		return fmt.Errorf("lock the registration to recount its score: %w", err)
 	}

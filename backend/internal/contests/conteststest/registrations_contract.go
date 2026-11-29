@@ -427,6 +427,21 @@ func RegistrationRepositoryContract(t *testing.T, each func(t *testing.T, run fu
 		})
 	})
 
+	t.Run("Lock reports a registration that is not there", func(t *testing.T) {
+		each(t, func(ctx context.Context, target RegistrationTarget) {
+			notFound(t, target.Repo.Lock(ctx, uuid.New()), "Lock():")
+		})
+	})
+
+	t.Run("Lock takes a registration that is there", func(t *testing.T) {
+		each(t, func(ctx context.Context, target RegistrationTarget) {
+			registration := enrol(t, ctx, target, target.NewContest(), "alice")
+			if err := target.Repo.Lock(ctx, registration.ID); err != nil {
+				t.Fatalf("Lock() = %v", err)
+			}
+		})
+	})
+
 	t.Run("EnrolledIn names the contests asked about that the user is on", func(t *testing.T) {
 		each(t, func(ctx context.Context, target RegistrationTarget) {
 			joined, joinedToo, notJoined, unasked := target.NewContest(), target.NewContest(), target.NewContest(), target.NewContest()

@@ -10,8 +10,8 @@ import (
 // never reaches a response.
 func TestEveryExportedErrorIsListed(t *testing.T) {
 	sentineltest.AssertListed(t, ".",
-		// Submit's retry loop absorbs it; when retries run out it returns
-		// ErrTooManyAttemptConflicts, which wraps it and has its own row.
+		// Submit writes under the registration's lock, which leaves no
+		// attempt-number race to lose; one would be an internal error.
 		"ErrAttemptConflict",
 	)
 }

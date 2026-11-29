@@ -954,46 +954,28 @@ func TestSubmitTreatsAMalformedRegexAsNeverMatching(t *testing.T) {
 	}
 }
 
-func TestSubmitRetriesAfterLosingTheAttemptRace(t *testing.T) {
+// Submit writes under the registration's lock, so no answer of the same
+// registration can take the attempt number between its read and its write:
+// a conflict is an invariant broken, returned once and not retried.
+func TestSubmitReturnsAnAttemptConflictWithoutRetrying(t *testing.T) {
 	f := conteststest.NewFixture()
 	c := runningFixedContest(f)
 	p := f.Registrations.Put(contests.Participant{ContestID: c.ID, Status: contests.RegistrationActive})
 	q := f.Questions.Put(contests.Question{ContestID: c.ID, Kind: contests.KindText, Points: 1, IsVisible: true})
 
-	f.Submissions.ConflictsRemaining = 2
-
-	outcome, err := f.Service.Submit(t.Context(), contests.SubmitCommand{
-		Participant: p, Contest: c, QuestionID: q.ID, Value: "anything",
-	})
-	if err != nil {
-		t.Fatalf("Submit() = %v, want the retry to absorb the conflict", err)
-	}
-	if outcome.Correct {
-		t.Fatalf("outcome.Correct = true, want false (unanswerable question with no reference answer)")
-	}
-}
-
-// Callers switch on ErrTooManyAttemptConflicts; ErrAttemptConflict stays in
-// the chain as its cause.
-func TestSubmitGivesUpAfterTooManyConflicts(t *testing.T) {
-	f := conteststest.NewFixture()
-	c := runningFixedContest(f)
-	p := f.Registrations.Put(contests.Participant{ContestID: c.ID, Status: contests.RegistrationActive})
-	q := f.Questions.Put(contests.Question{ContestID: c.ID, Kind: contests.KindText, IsVisible: true})
-
-	f.Submissions.ConflictsRemaining = 1000
+	f.Submissions.ConflictsRemaining = 1
 
 	_, err := f.Service.Submit(t.Context(), contests.SubmitCommand{
 		Participant: p, Contest: c, QuestionID: q.ID, Value: "anything",
 	})
-	if err == nil {
-		t.Fatal("Submit() = nil error, want it to give up eventually")
-	}
-	if !errors.Is(err, contests.ErrTooManyAttemptConflicts) {
-		t.Fatalf("error = %v, want it to wrap ErrTooManyAttemptConflicts", err)
-	}
 	if !errors.Is(err, contests.ErrAttemptConflict) {
-		t.Fatalf("error = %v, want it to still wrap ErrAttemptConflict", err)
+		t.Fatalf("Submit() = %v, want ErrAttemptConflict", err)
+	}
+	if n := len(f.Submissions.Requests); n != 1 {
+		t.Errorf("Insert was called %d times, want once", n)
+	}
+	if stored := f.Submissions.All(p.ID, q.ID); len(stored) != 0 {
+		t.Errorf("stored %d answers, want none", len(stored))
 	}
 }
 
@@ -1018,9 +1000,9 @@ func TestSubmitRunsInsideOneTransactionWhenItScores(t *testing.T) {
 	}
 }
 
-// Insert is a single atomic statement (§8) and there is no score update to
-// share a transaction with (CLAUDE.md rule 6).
-func TestSubmitNeedsNoTransactionForAWrongAnswer(t *testing.T) {
+// The answer is graded under the registration's lock, so a wrong answer
+// opens a transaction as well, exactly one.
+func TestSubmitOpensOneTransactionForAWrongAnswer(t *testing.T) {
 	f := conteststest.NewFixture()
 	c := runningFixedContest(f)
 	began := f.Now.Add(-time.Minute)
@@ -1035,13 +1017,13 @@ func TestSubmitNeedsNoTransactionForAWrongAnswer(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Submit() = %v", err)
 	}
-	if f.UnitOfWork.Calls != 0 {
-		t.Fatalf("UnitOfWork.Calls = %d, want exactly 0 — a wrong answer must not open a transaction", f.UnitOfWork.Calls)
+	if f.UnitOfWork.Calls != 1 {
+		t.Fatalf("UnitOfWork.Calls = %d, want exactly 1 — the grade is read under the registration's lock", f.UnitOfWork.Calls)
 	}
 }
 
-// Only a score update requires atomicity.
-func TestSubmitNeedsNoTransactionForACorrectAnswerWorthNoPoints(t *testing.T) {
+// Worth nothing, it is still graded under the lock: one transaction.
+func TestSubmitOpensOneTransactionForACorrectAnswerWorthNoPoints(t *testing.T) {
 	f := conteststest.NewFixture()
 	c := runningFixedContest(f)
 	began := f.Now.Add(-time.Minute)
@@ -1060,8 +1042,8 @@ func TestSubmitNeedsNoTransactionForACorrectAnswerWorthNoPoints(t *testing.T) {
 	if !outcome.Correct {
 		t.Fatalf("outcome.Correct = false, want true")
 	}
-	if f.UnitOfWork.Calls != 0 {
-		t.Fatalf("UnitOfWork.Calls = %d, want exactly 0 — nothing here needs to be atomic with anything else", f.UnitOfWork.Calls)
+	if f.UnitOfWork.Calls != 1 {
+		t.Fatalf("UnitOfWork.Calls = %d, want exactly 1", f.UnitOfWork.Calls)
 	}
 }
 
@@ -1089,7 +1071,6 @@ func TestSubmitHonoursAnExplicitlyConfiguredZeroGrace(t *testing.T) {
 		UnitOfWork:    &conteststest.UnitOfWork{},
 		Gate:          contests.NewGate(0),
 		Now:           func() time.Time { return conteststest.FixtureNow },
-		Sleep:         func(time.Duration) {},
 	})
 
 	_, err := svc.Submit(t.Context(), contests.SubmitCommand{
@@ -1541,7 +1522,63 @@ func TestSubmitABonusOutsidePointsScoringScoresNothing(t *testing.T) {
 	r.submit(r.question(10, 0, false), "yes")
 	r.submit(r.question(4, 0, true), "yes")
 
-	if r.f.UnitOfWork.Calls != 0 || r.total() != 0 {
-		t.Errorf("UnitOfWork.Calls = %d, TotalScore = %d; want 0, 0", r.f.UnitOfWork.Calls, r.total())
+	if r.f.UnitOfWork.Calls != 2 || r.total() != 0 {
+		t.Errorf("UnitOfWork.Calls = %d, TotalScore = %d; want 2 (one per answer, none to recount), 0", r.f.UnitOfWork.Calls, r.total())
+	}
+}
+
+// A rejudge replaces the answers and commits while an answer waits for the
+// registration's lock; the answer must be graded by the list it finds once it
+// holds the lock, or it lands after the rejudge graded by the old one.
+func TestSubmitGradesByTheAnswersCurrentOnceItHoldsTheLock(t *testing.T) {
+	f := conteststest.NewFixture()
+	c := runningFixedContest(f)
+	began := f.Now.Add(-time.Minute)
+	p := f.Registrations.Put(contests.Participant{ContestID: c.ID, Status: contests.RegistrationActive, StartedAt: &began})
+	q := f.Questions.Put(contests.Question{
+		ContestID: c.ID, Kind: contests.KindText, Points: 5, IsVisible: true,
+		Answers: []contests.Answer{{MatchKind: contests.MatchExact, Value: "old"}},
+	})
+	f.Registrations.OnLock = func(uuid.UUID) {
+		if err := f.Questions.ReplaceAnswers(t.Context(), q.ID, []contests.Answer{{MatchKind: contests.MatchExact, Value: "new"}}); err != nil {
+			t.Fatalf("ReplaceAnswers() = %v", err)
+		}
+	}
+
+	got, err := f.Service.Submit(t.Context(), contests.SubmitCommand{
+		Participant: p, Contest: c, QuestionID: q.ID, Value: "new",
+	})
+	if err != nil {
+		t.Fatalf("Submit() = %v", err)
+	}
+	if !got.Correct || got.PointsAwarded != 5 {
+		t.Fatalf("outcome = %+v, want the answer graded correct by the replaced list", got)
+	}
+}
+
+// The new list can also take a right answer away.
+func TestSubmitGradesWrongWhenTheAnswersChangedAwayFromIt(t *testing.T) {
+	f := conteststest.NewFixture()
+	c := runningFixedContest(f)
+	began := f.Now.Add(-time.Minute)
+	p := f.Registrations.Put(contests.Participant{ContestID: c.ID, Status: contests.RegistrationActive, StartedAt: &began})
+	q := f.Questions.Put(contests.Question{
+		ContestID: c.ID, Kind: contests.KindText, Points: 5, IsVisible: true,
+		Answers: []contests.Answer{{MatchKind: contests.MatchExact, Value: "old"}},
+	})
+	f.Registrations.OnLock = func(uuid.UUID) {
+		if err := f.Questions.ReplaceAnswers(t.Context(), q.ID, []contests.Answer{{MatchKind: contests.MatchExact, Value: "new"}}); err != nil {
+			t.Fatalf("ReplaceAnswers() = %v", err)
+		}
+	}
+
+	got, err := f.Service.Submit(t.Context(), contests.SubmitCommand{
+		Participant: p, Contest: c, QuestionID: q.ID, Value: "old",
+	})
+	if err != nil {
+		t.Fatalf("Submit() = %v", err)
+	}
+	if got.Correct || got.PointsAwarded != 0 {
+		t.Fatalf("outcome = %+v, want a wrong answer by the replaced list", got)
 	}
 }

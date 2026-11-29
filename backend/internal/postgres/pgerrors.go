@@ -13,6 +13,10 @@ import (
 // uniqueViolation is the SQLSTATE PostgreSQL raises for a unique index.
 const uniqueViolation = "23505"
 
+// lockNotAvailable is the SQLSTATE for a statement that gave up waiting for a
+// lock (lock_timeout).
+const lockNotAvailable = "55P03"
+
 // foreignKeyViolation is the SQLSTATE for a row naming a missing parent.
 const foreignKeyViolation = "23503"
 

@@ -52,7 +52,7 @@ const KINDS = {
   query_already_running: "passing",
   no_game_yet: "passing",
   answer_too_often: "passing",
-  attempt_conflict: "passing",
+  registration_busy: "passing",
   reset_too_often: "passing",
   clarification_too_often: "passing",
 

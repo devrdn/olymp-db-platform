@@ -32,7 +32,7 @@ describe("refusalKind", () => {
     ["query_already_running", "passing"],
     ["no_game_yet", "passing"],
     ["answer_too_often", "passing"],
-    ["attempt_conflict", "passing"],
+    ["registration_busy", "passing"],
     ["reset_too_often", "passing"],
     ["internal_error", "fault"],
     ["query_service_down", "fault"],

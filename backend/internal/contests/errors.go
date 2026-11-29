@@ -5,7 +5,7 @@ package contests
 // source, this list and the table in step.
 //
 // ErrNotPublishable arrives wrapped in *NotPublishableError; the table answers
-// the sentinel. ErrAttemptConflict is internal and left off, as
+// the sentinel. ErrAttemptConflict is an invariant broken and left off, as
 // TestEveryExportedErrorIsListed records.
 func Errors() []error {
 	return []error{
@@ -22,7 +22,7 @@ func Errors() []error {
 		ErrInvalidPolicy, ErrInvalidRole, ErrUnknownLanguage,
 		ErrRosterTooLarge, ErrQueryTooLong,
 		ErrAnswerTooLong, ErrNotAChoice, ErrQuestionClosed,
-		ErrQuestionNotOpen, ErrTooManyAttemptConflicts,
+		ErrQuestionNotOpen, ErrRegistrationBusy,
 		ErrBonusNeedsPoints, ErrVisibilityNeedsInviteOnly,
 	}
 }

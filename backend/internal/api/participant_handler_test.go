@@ -1360,6 +1360,7 @@ func TestAnswerRefusalsBecomeTheDocumentedStatusAndCode(t *testing.T) {
 		// Submit asks the participation gate itself, so every refusal of the
 		// gate can come back from it, not only from admission.
 		{"deadline passed", contests.ErrDeadlinePassed, http.StatusConflict, "deadline_passed", ""},
+		{"registration busy", contests.ErrRegistrationBusy, http.StatusServiceUnavailable, "registration_busy", ""},
 		{"address not allowed", contests.ErrAddressNotAllowed, http.StatusForbidden, "address_not_allowed", ""},
 		{"participant finished", contests.ErrParticipantFinished, http.StatusConflict, "contest_finished", ""},
 		// Removed between admission and the answer: told "not taking part",
@@ -1417,62 +1418,6 @@ func TestAnswerWithAnInvalidBodyIsA400(t *testing.T) {
 	}
 	if f.submitter.called {
 		t.Fatal("Submit was called with a body that could not be decoded")
-	}
-}
-
-// Exhausting Submit's retry bound must surface as a 4xx, not a 500.
-// ConflictsRemaining stands in for seven racers; the real race is tested
-// against PostgreSQL in internal/postgres/submissions_test.go.
-func TestSevenConcurrentAnswersEndUpAsARefusalNotAnInternalError(t *testing.T) {
-	stores := conteststest.NewFixture()
-	starts := conteststest.FixtureNow.Add(-time.Hour)
-	ends := conteststest.FixtureNow.Add(time.Hour)
-	c := stores.Contests.Put(contests.Contest{
-		Status: contests.StatusRunning, Timing: contests.TimingFixed,
-		StartsAt: &starts, EndsAt: &ends,
-	})
-	user := stores.AddUser("racing-student")
-	p := stores.Registrations.Put(contests.Participant{
-		ContestID: c.ID, UserID: user.ID, Status: contests.RegistrationActive,
-	})
-	q := stores.Questions.Put(contests.Question{ContestID: c.ID, Kind: contests.KindText, IsVisible: true})
-
-	// From Submit's side, its retry loop sees nothing but conflicts.
-	stores.Submissions.ConflictsRemaining = 1000
-
-	c2 := cache.NewMemory(1000)
-	t.Cleanup(func() { _ = c2.Close() })
-	log := logging.New("error", io.Discard)
-	sessions := auth.NewSessionStore(c2, time.Hour)
-	token, err := sessions.Create(t.Context(), auth.Principal{UserID: user.ID, Login: user.Login})
-	if err != nil {
-		t.Fatalf("session Create() = %v", err)
-	}
-	mw := auth.NewMiddleware(auth.MiddlewareConfig{
-		Sessions: sessions, Users: stores.Users,
-		Authorizer: rbac.New(noRoles{}),
-		Cookies:    auth.NewCookieWriter(false), Logger: log,
-	})
-
-	admission := admittedAs(c, p, func() time.Time { return conteststest.FixtureNow })
-	reader := contests.NewReader(stores.Stories, stores.SchemaNotes, stores.Questions, conteststest.NewAttempts(stores.Submissions), stores.Sequence)
-	router := chi.NewRouter()
-	// The real retry loop, not a fakeSubmitter.
-	api.NewParticipantHandler(admission, reader, &fakeHistory{}, stores.Service, answerRate(c2, fixtureAnswersPerMinute), mw, log, "en").Mount(router)
-
-	req := httptest.NewRequest(http.MethodPost,
-		"/contests/"+c.ID.String()+"/questions/"+q.ID.String()+"/answer",
-		strings.NewReader(`{"value":"anything"}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(&http.Cookie{Name: sessionName, Value: token})
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409 (body: %s)", rec.Code, rec.Body.String())
-	}
-	if code := errorCode(t, rec); code != "attempt_conflict" {
-		t.Fatalf("code = %q, want attempt_conflict (body: %s)", code, rec.Body.String())
 	}
 }
 
