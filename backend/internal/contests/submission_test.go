@@ -1,6 +1,7 @@
 package contests_test
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"strings"
@@ -247,6 +248,57 @@ func TestSubmitRefusesAnUnopenedQuestionInASequentialContest(t *testing.T) {
 	})
 	if !errors.Is(err, contests.ErrQuestionNotOpen) {
 		t.Fatalf("error = %v, want ErrQuestionNotOpen — question 1 is not closed yet", err)
+	}
+}
+
+// openThrough is a sequential gate that knows only each registration's
+// highest open position; whether one question is open is Submit's to decide.
+type openThrough map[uuid.UUID]int
+
+func (g openThrough) OpenThrough(_ context.Context, _, registrationID uuid.UUID) (int, error) {
+	return g[registrationID], nil
+}
+
+// §6.1.1: a question is open at or below the registration's open position,
+// whatever the answers before it, so one a rejudge reopened behind it does not
+// lock what the participant had reached.
+func TestSubmitTakesAQuestionAtOrBelowTheOpenPosition(t *testing.T) {
+	registrations := conteststest.NewRegistrations()
+	questions := conteststest.NewQuestions()
+	starts := conteststest.FixtureNow.Add(-time.Hour)
+	ends := conteststest.FixtureNow.Add(time.Hour)
+	c := contests.Contest{
+		ID: uuid.New(), Status: contests.StatusRunning, Timing: contests.TimingFixed,
+		QuestionMode: contests.QuestionModeMulti, Progression: contests.ProgressionSequential,
+		StartsAt: &starts, EndsAt: &ends,
+	}
+	p := registrations.Put(contests.Participant{ContestID: c.ID, Status: contests.RegistrationActive})
+	submissions := conteststest.NewSubmissions()
+	submissions.Clock = func() time.Time { return conteststest.FixtureNow }
+	var q [3]contests.Question
+	for i := range q {
+		q[i] = questions.Put(contests.Question{ContestID: c.ID, Ord: i + 1, Kind: contests.KindText, IsVisible: true})
+	}
+	svc := contests.NewService(contests.ServiceConfig{
+		Questions: questions, Registrations: registrations, Submissions: submissions,
+		Sequence:      openThrough{p.ID: 2},
+		GameReadiness: conteststest.NewGames(),
+		Covers:        conteststest.NewCovers(),
+		Appointees:    userstest.New(),
+		UnitOfWork:    &conteststest.UnitOfWork{},
+		Gate:          contests.NewGate(0),
+		Now:           func() time.Time { return conteststest.FixtureNow },
+	})
+	submit := func(q contests.Question) error {
+		_, err := svc.Submit(t.Context(), contests.SubmitCommand{Participant: p, Contest: c, QuestionID: q.ID, Value: "x"})
+		return err
+	}
+
+	if err := submit(q[1]); err != nil {
+		t.Errorf("Submit() to the question at the open position = %v, want it taken", err)
+	}
+	if err := submit(q[2]); !errors.Is(err, contests.ErrQuestionNotOpen) {
+		t.Errorf("Submit() past the open position = %v, want ErrQuestionNotOpen", err)
 	}
 }
 

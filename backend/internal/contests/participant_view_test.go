@@ -17,13 +17,20 @@ import (
 // newReader derives attempt stats and the sequential gate from the one
 // submission store it returns, as production does from the submissions table.
 func newReader() (*contests.Reader, *conteststest.Stories, *conteststest.Questions, *conteststest.Submissions) {
+	reader, stories, questions, submissions, _ := newReaderWithGate()
+	return reader, stories, questions, submissions
+}
+
+// newReaderWithGate is newReader that also returns the sequential gate, for a
+// test that sets what a participant reached.
+func newReaderWithGate() (*contests.Reader, *conteststest.Stories, *conteststest.Questions, *conteststest.Submissions, *conteststest.SequentialProgress) {
 	stories := conteststest.NewStories()
 	questions := conteststest.NewQuestions()
 	submissions := conteststest.NewSubmissions()
 	submissions.Clock = func() time.Time { return conteststest.FixtureNow }
 	attempts := conteststest.NewAttempts(submissions)
 	sequence := conteststest.NewSequentialProgress(questions, submissions)
-	return contests.NewReader(stories, conteststest.NewSchemaNotes(), questions, attempts, sequence), stories, questions, submissions
+	return contests.NewReader(stories, conteststest.NewSchemaNotes(), questions, attempts, sequence), stories, questions, submissions, sequence
 }
 
 // newNotesReader is a reader over a table-descriptions store it returns.
@@ -395,7 +402,7 @@ func TestQuestionsIsEmptyForAContestWithNoVisibleQuestions(t *testing.T) {
 	}
 }
 
-// Without a sequential frontier, CanAnswer is exactly !Closed.
+// Without sequential progression, CanAnswer is exactly !Closed.
 func TestQuestionsCanAnswerMatchesClosedOutsideSequentialProgression(t *testing.T) {
 	reader, _, questions, submissions := newReader()
 	contestID := uuid.New()
@@ -466,8 +473,8 @@ func expectOpen(t *testing.T, got contests.ParticipantQuestion, q contests.Quest
 	}
 }
 
-// §6.1.1: past the frontier the server withholds everything but the number.
-func TestQuestionsWithholdsEveryQuestionPastTheSequentialFrontier(t *testing.T) {
+// §6.1.1: past the open questions the server withholds everything but the number.
+func TestQuestionsWithholdsEveryQuestionPastTheOpenQuestions(t *testing.T) {
 	reader, _, questions, _ := newReader()
 	contestID := uuid.New()
 	staged := sequentialQuestions(questions, contestID, 2)
@@ -545,8 +552,8 @@ func TestQuestionsOpensTheNextQuestionOnceTheCurrentOneRunsOutOfAttempts(t *test
 }
 
 // Every closed question is shown in full wherever it stands, even past the
-// frontier, since what the participant answered is already theirs.
-func TestQuestionsShowsAClosedQuestionPastTheFrontierInFull(t *testing.T) {
+// open questions, since what the participant answered is already theirs.
+func TestQuestionsShowsAClosedQuestionPastTheOpenQuestionsInFull(t *testing.T) {
 	reader, _, questions, submissions := newReader()
 	contestID := uuid.New()
 	registrationID := uuid.New()
@@ -563,6 +570,27 @@ func TestQuestionsShowsAClosedQuestionPastTheFrontierInFull(t *testing.T) {
 		t.Errorf("question 2 = %+v, want it locked", found[1])
 	}
 	expectOpen(t, found[2], staged[2], 3, false)
+}
+
+// A rejudge can leave several questions unclosed at once; the ones the
+// participant had reached stay open and the rest stay locked.
+func TestQuestionsKeepsEveryReachedQuestionOpen(t *testing.T) {
+	reader, _, questions, _, sequence := newReaderWithGate()
+	contestID := uuid.New()
+	registrationID := uuid.New()
+	staged := sequentialQuestions(questions, contestID, 2)
+	sequence.Reach(registrationID, 2)
+
+	found, err := reader.Questions(t.Context(), contestID, registrationID, "en", true)
+	if err != nil {
+		t.Fatalf("Questions() = %v", err)
+	}
+	for i := range 2 {
+		expectOpen(t, found[i], staged[i], i+1, true)
+	}
+	if !reflect.DeepEqual(found[2], lockedAt(3)) {
+		t.Errorf("question 3 = %+v, want it locked past the reached position", found[2])
+	}
 }
 
 // Free progression locks nothing: every question is listed in full.

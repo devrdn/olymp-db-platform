@@ -31,6 +31,9 @@ type Target struct {
 	NewHiddenQuestion func(contest uuid.UUID) uuid.UUID
 	// Close records registration's correct answer to question.
 	Close func(registration, question uuid.UUID)
+	// Reach sets the highest position registration reached, which keeps
+	// those questions reachable whatever the answers say.
+	Reach func(registration uuid.UUID, ord int)
 	// NewStaff stores an account that may answer, and returns its login.
 	NewStaff func() (uuid.UUID, string)
 	// Now is a whole second the store accepts; cases add to it.
@@ -111,6 +114,50 @@ var repositoryCases = []struct {
 		if err := askAbout(first, true); err != nil {
 			t.Fatalf("asking about a closed question: %v", err)
 		}
+	}},
+	{"a position the participant reached stays reachable in a sequential contest", func(t *testing.T, ctx context.Context, x Target) {
+		contest := x.NewContest()
+		ana, ben := x.NewParticipant(contest), x.NewParticipant(contest)
+		staff, _ := x.NewStaff()
+		first, second, third := x.NewQuestion(contest), x.NewQuestion(contest), x.NewQuestion(contest)
+		x.Reach(ana.Registration, 2)
+
+		askAbout := func(registration, question uuid.UUID) error {
+			_, err := x.Repo.Ask(ctx, clarifications.Clarification{
+				ContestID: contest, RegistrationID: registration, QuestionID: &question, Body: "Why?", CreatedAt: x.Now,
+			}, 100, true)
+			return err
+		}
+		for _, question := range []uuid.UUID{first, second} {
+			if err := askAbout(ana.Registration, question); err != nil {
+				t.Fatalf("asking about a question at or below the reached position: %v", err)
+			}
+		}
+		if err := askAbout(ana.Registration, third); !errors.Is(err, clarifications.ErrQuestionNotFound) {
+			t.Fatalf("asking about a question past the reached position = %v, want ErrQuestionNotFound", err)
+		}
+		if err := askAbout(ben.Registration, second); !errors.Is(err, clarifications.ErrQuestionNotFound) {
+			t.Fatalf("another participant asking about ana's reached question = %v, want ErrQuestionNotFound", err)
+		}
+
+		// Ana never closed the first question, so only her reached position
+		// makes the second one visible to her.
+		x.Close(ben.Registration, first)
+		asked := ask(t, ctx, x, contest, ben.Registration, &second, "about the second", x.Now.Add(time.Second))
+		answer(t, ctx, x, contest, asked.ID, staff, clarifications.Public, x.Now.Add(2*time.Second))
+		entries, err := x.Repo.Feed(ctx, contest, ana.Registration, latest, 10, true)
+		if err != nil {
+			t.Fatalf("Feed = %v", err)
+		}
+		for _, entry := range entries {
+			if c := entry.Clarification; c != nil && c.ID == asked.ID {
+				if c.QuestionID == nil || *c.QuestionID != second {
+					t.Fatalf("ben's public answer names %v to a reader who reached it, want %v", c.QuestionID, second)
+				}
+				return
+			}
+		}
+		t.Fatalf("ben's public answer is missing from ana's feed: %+v", entries)
 	}},
 	{"the open cap counts only the registration's unanswered questions", func(t *testing.T, ctx context.Context, x Target) {
 		contest := x.NewContest()

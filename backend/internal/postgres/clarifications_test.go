@@ -54,6 +54,9 @@ func TestClarificationsHonoursTheRepositoryContract(t *testing.T) {
 						INSERT INTO submissions (registration_id, question_id, attempt_no, value, is_correct, points_awarded)
 						VALUES ($1, $2, 1, 'x', true, 1)`, registration, question)
 				},
+				Reach: func(registration uuid.UUID, ord int) {
+					exec(t, ctx, `UPDATE registrations SET sequence_reached_ord = $2 WHERE id = $1`, registration, ord)
+				},
 				NewStaff: func() (uuid.UUID, string) {
 					user := makeUser(t, ctx, "clarif-staff-"+uuid.NewString()[:8])
 					return user.ID, user.Login

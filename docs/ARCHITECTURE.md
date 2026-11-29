@@ -1112,6 +1112,7 @@ CREATE TABLE registrations (
     started_at  timestamptz,  -- with timing = individual, this sets the deadline (section 8)
     finished_at timestamptz,  -- written when the contest moves to finished (section 8)
     total_score int NOT NULL DEFAULT 0,       -- denormalised for the leaderboard
+    sequence_reached_ord int CHECK (sequence_reached_ord >= 1), -- highest position kept open (6.1.1); null until a rejudge sets it
     UNIQUE (contest_id, user_id)
 );
 
@@ -1363,6 +1364,16 @@ it costs the most. `icpc` scoring is the exception: a wrong attempt already
 costs penalty time there, so an uncapped question is allowed, and a participant
 who cannot solve it stays on it. That is the organiser's choice.
 
+A question is therefore open when every question ordered before it is closed
+**or** its position is at or below `registrations.sequence_reached_ord`. The
+column is null until a rejudge reopens a question the participant had already
+passed; it then holds the highest position they had reached, so what they had
+opened stays open and nothing they saw locks again. It never moves down. The
+gate answers with one number, the highest open position: the larger of the
+lowest unclosed question's position and that column, or every position once
+all are closed. The participant's list, the submit check and the choice of a
+question for a clarification all read it.
+
 The order is `questions.ord`, the same one used for display. Hidden questions
 (`is_visible = false`) count in the sequence like any other: hidden is not
 absent. Since a participant can never answer one, the publication gate refuses
@@ -1382,8 +1393,8 @@ The same goes for reading. The participant's question list
 them, only `{"position": n, "locked": true}`: no identifier, title, body,
 choices, points or attempt count. That entry is a different shape, not a
 question with its fields emptied, so a client cannot read a withheld title as
-"no title". The current question and every closed one, wherever it stands,
-come in full.
+"no title". Every open question and every closed one, wherever it stands,
+come in full; after a rejudge that is more than one unclosed question.
 
 The lock is about answering in order, so it ends with the contest: a view of
 the questions after the end, should one be added, shows every question alike.
@@ -1770,10 +1781,12 @@ participant receives names an asker: a public item says only that it is not
 theirs. Publishing an answer publishes the question's text with it, since the
 answer needs it, and the staff screen says so. A question may name only a
 contest question its asker can see: visible and, in a sequential contest,
-reached; anything else is refused as a question of another contest is
-(`question_not_found`), decided by the statement that stores the question. For
-the same reason a public answer names its question only to a reader who can
-see that question, and to anyone else it is about the contest in general.
+open to them (closed, with every earlier question closed, or at or below
+the position they reached); anything else is refused as a question of
+another contest is (`question_not_found`), decided by the statement that
+stores the question. For the same reason a public answer names its question
+only to a reader who can see that question, and to anyone else it is about
+the contest in general.
 
 **Bounds** (CLAUDE.md rule 2): a question is at most 2000 characters, an
 answer or an announcement 4000; a participant has at most twenty questions

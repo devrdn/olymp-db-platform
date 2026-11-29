@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/devrdn/olymp-db-platform/backend/internal/contests/conteststest"
+	"github.com/devrdn/olymp-db-platform/backend/internal/platform/storage"
 	"github.com/google/uuid"
 )
 
@@ -28,6 +29,12 @@ func TestSequenceHonoursTheGateContract(t *testing.T) {
 					others++
 					other := makeUser(t, ctx, fmt.Sprintf("other-seq-%d", others))
 					return makeRegistration(t, ctx, contestID, other.ID)
+				},
+				Reach: func(ctx context.Context, registrationID uuid.UUID, ord int) {
+					if _, err := storage.QuerierFrom(ctx, testPool).Exec(ctx,
+						`UPDATE registrations SET sequence_reached_ord = $2 WHERE id = $1`, registrationID, ord); err != nil {
+						t.Fatalf("set sequence_reached_ord: %v", err)
+					}
 				},
 				NewContest: func() uuid.UUID { return makeContest(t, ctx, author.ID) },
 				Now:        func() time.Time { return now },

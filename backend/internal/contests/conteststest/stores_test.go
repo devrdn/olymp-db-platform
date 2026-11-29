@@ -200,8 +200,10 @@ func TestSequentialProgressHonoursTheGateContract(t *testing.T) {
 		questions := NewQuestions()
 		submissions := NewSubmissions()
 		submissions.Clock = func() time.Time { return FixtureNow }
+		gate := NewSequentialProgress(questions, submissions)
 		run(inUnitOfWork(), SequenceTarget{
-			Gate:            NewSequentialProgress(questions, submissions),
+			Gate:            gate,
+			Reach:           func(_ context.Context, registrationID uuid.UUID, ord int) { gate.Reach(registrationID, ord) },
 			Questions:       questions,
 			Submissions:     submissions,
 			ContestID:       uuid.New(),

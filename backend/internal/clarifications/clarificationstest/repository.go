@@ -26,7 +26,9 @@ type Repository struct {
 	registrations map[uuid.UUID]registration
 	questions     map[uuid.UUID]question
 	// closed holds each registration's closed questions.
-	closed   map[uuid.UUID]map[uuid.UUID]bool
+	closed map[uuid.UUID]map[uuid.UUID]bool
+	// reached holds each registration's sequence_reached_ord.
+	reached  map[uuid.UUID]int
 	accounts map[uuid.UUID]string
 }
 
@@ -46,6 +48,7 @@ func NewRepository() *Repository {
 		registrations: map[uuid.UUID]registration{},
 		questions:     map[uuid.UUID]question{},
 		closed:        map[uuid.UUID]map[uuid.UUID]bool{},
+		reached:       map[uuid.UUID]int{},
 		accounts:      map[uuid.UUID]string{},
 	}
 }
@@ -86,15 +89,24 @@ func (m *Repository) Close(registration, id uuid.UUID) {
 	m.closed[registration][id] = true
 }
 
+// Reach records the highest position registration reached, as a rejudge
+// writes registrations.sequence_reached_ord.
+func (m *Repository) Reach(registration uuid.UUID, ord int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reached[registration] = ord
+}
+
 // reachable is the real schema's rule: a visible question of the contest
-// that, under sequential order, is closed or has every question before it
-// closed, hidden ones included. The caller holds the lock.
+// that, under sequential order, is closed, at or below the reached position,
+// or has every question before it closed, hidden ones included. The caller
+// holds the lock.
 func (m *Repository) reachable(contest, registration, id uuid.UUID, sequential bool) bool {
 	q, ok := m.questions[id]
 	if !ok || q.contest != contest || q.hidden {
 		return false
 	}
-	if !sequential || m.closed[registration][id] {
+	if !sequential || m.closed[registration][id] || q.ord <= m.reached[registration] {
 		return true
 	}
 	for other, earlier := range m.questions {

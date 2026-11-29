@@ -979,6 +979,26 @@ func QuestionRepositoryContract(t *testing.T, each func(t *testing.T, run func(c
 		})
 	})
 
+	t.Run("ForContest carries each question's position, hidden ones leaving a gap", func(t *testing.T) {
+		each(t, func(ctx context.Context, target QuestionTarget) {
+			contest := target.NewContest()
+			hidden := textual(contest, 5)
+			hidden.IsVisible = false
+			var created []contests.Question
+			for _, q := range []contests.Question{textual(contest, 1), hidden, textual(contest, 3)} {
+				c := create(t, ctx, target, q)
+				replaceTexts(t, ctx, target, c.ID, map[string]contests.QuestionText{"en": {BodyMD: "Who?"}})
+				created = append(created, c)
+			}
+
+			got := forContest(t, ctx, target, contest, "en")
+
+			if len(got) != 2 || got[0].ID != created[0].ID || got[0].Ord != 1 || got[1].ID != created[2].ID || got[1].Ord != 3 {
+				t.Fatalf("ForContest() = %+v, want the visible questions at positions 1 and 3", got)
+			}
+		})
+	})
+
 	t.Run("ForContest leaves out a hidden question", func(t *testing.T) {
 		each(t, func(ctx context.Context, target QuestionTarget) {
 			contest := target.NewContest()

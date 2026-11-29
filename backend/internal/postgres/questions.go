@@ -135,7 +135,7 @@ func (r *Questions) List(ctx context.Context, contestID uuid.UUID) ([]contests.Q
 // than returned with an empty body, as Story answers ErrStoryNotFound.
 func (r *Questions) ForContest(ctx context.Context, contestID uuid.UUID, lang string) ([]contests.VisibleQuestion, error) {
 	rows, err := r.querier(ctx).Query(ctx, `
-		SELECT q.id, q.kind, q.points, q.is_bonus, q.max_attempts, q.choice_ids,
+		SELECT q.id, q.ord, q.kind, q.points, q.is_bonus, q.max_attempts, q.choice_ids,
 		       qt.title, qt.body_md, COALESCE(qt.choices, '{}'::jsonb)
 		FROM questions q
 		JOIN question_translations qt ON qt.question_id = q.id AND qt.lang = $2
@@ -152,7 +152,7 @@ func (r *Questions) ForContest(ctx context.Context, contestID uuid.UUID, lang st
 			q       contests.VisibleQuestion
 			choices []byte
 		)
-		if err := rows.Scan(&q.ID, &q.Kind, &q.Points, &q.IsBonus, &q.MaxAttempts, &q.ChoiceIDs, &q.Title, &q.BodyMD, &choices); err != nil {
+		if err := rows.Scan(&q.ID, &q.Ord, &q.Kind, &q.Points, &q.IsBonus, &q.MaxAttempts, &q.ChoiceIDs, &q.Title, &q.BodyMD, &choices); err != nil {
 			return nil, fmt.Errorf("scan visible question: %w", err)
 		}
 		if err := json.Unmarshal(choices, &q.Choices); err != nil {

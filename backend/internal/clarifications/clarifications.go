@@ -242,9 +242,9 @@ type Repository interface {
 	// Ask stores c, refusing with ErrTooManyOpen when its registration
 	// already has openLimit unanswered questions, and with
 	// ErrQuestionNotFound when c.QuestionID is not a question the asker can
-	// reach: one of c.ContestID, visible, and, when sequential, not past the
-	// asker's frontier. Both checks are made by the statement that stores, so
-	// two concurrent asks never both pass the count.
+	// reach: one of c.ContestID, visible, and, when sequential, not locked
+	// to the asker (past the open positions). Both checks are made by the
+	// statement that stores, so two concurrent asks never both pass the count.
 	Ask(ctx context.Context, c Clarification, openLimit int, sequential bool) (Clarification, error)
 	// Feed returns at most limit entries posted strictly before `before`,
 	// newest first: the registration's own clarifications, every public one

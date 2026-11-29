@@ -10,6 +10,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -679,7 +680,7 @@ func (r *Questions) ForContest(ctx context.Context, contestID uuid.UUID, lang st
 			continue
 		}
 		found = append(found, contests.VisibleQuestion{
-			ID: q.ID, Kind: q.Kind, Points: q.Points, IsBonus: q.IsBonus, MaxAttempts: q.MaxAttempts,
+			ID: q.ID, Ord: q.Ord, Kind: q.Kind, Points: q.Points, IsBonus: q.IsBonus, MaxAttempts: q.MaxAttempts,
 			ChoiceIDs: q.ChoiceIDs, Title: text.Title, BodyMD: text.BodyMD, Choices: text.Choices,
 		})
 	}
@@ -1357,54 +1358,29 @@ func pointsAwarded(req contests.SubmissionRequest, priorAttempts int) int {
 type SequentialProgress struct {
 	questions   *Questions
 	submissions *Submissions
+	reached     map[uuid.UUID]int
 }
 
 var _ contests.SequentialGate = (*SequentialProgress)(nil)
 
 func NewSequentialProgress(questions *Questions, submissions *Submissions) *SequentialProgress {
-	return &SequentialProgress{questions: questions, submissions: submissions}
+	return &SequentialProgress{questions: questions, submissions: submissions, reached: map[uuid.UUID]int{}}
 }
 
-// Open mirrors postgres.Sequence.Open: every question ordered before ord must
-// be closed (solved, or out of attempts).
-func (g *SequentialProgress) Open(ctx context.Context, contestID, registrationID uuid.UUID, ord int) (bool, error) {
-	all, err := g.questions.List(ctx, contestID)
-	if err != nil {
-		return false, err
-	}
-	for _, q := range all {
-		if q.Ord >= ord {
-			continue
-		}
-		submissions := g.submissions.All(registrationID, q.ID)
-		closed := false
-		for _, s := range submissions {
-			if s.IsCorrect {
-				closed = true
-				break
-			}
-		}
-		if !closed && q.MaxAttempts != nil && len(submissions) >= *q.MaxAttempts {
-			closed = true
-		}
-		if !closed {
-			return false, nil
-		}
-	}
-	return true, nil
+// Reach records the highest position registrationID reached, as the rejudge
+// writes registrations.sequence_reached_ord.
+func (g *SequentialProgress) Reach(registrationID uuid.UUID, ord int) {
+	g.reached[registrationID] = ord
 }
 
-// Frontier mirrors postgres.Sequence.Frontier: the lowest-ordered question
-// not yet closed, or uuid.Nil once all are.
-func (g *SequentialProgress) Frontier(ctx context.Context, contestID, registrationID uuid.UUID) (uuid.UUID, error) {
+// OpenThrough mirrors postgres.Sequence.OpenThrough.
+func (g *SequentialProgress) OpenThrough(ctx context.Context, contestID, registrationID uuid.UUID) (int, error) {
 	all, err := g.questions.List(ctx, contestID)
 	if err != nil {
-		return uuid.Nil, err
+		return 0, err
 	}
 
-	var frontier uuid.UUID
-	frontierOrd := 0
-	haveFrontier := false
+	lowest := math.MaxInt
 	for _, q := range all {
 		submissions := g.submissions.All(registrationID, q.ID)
 		closed := false
@@ -1417,16 +1393,14 @@ func (g *SequentialProgress) Frontier(ctx context.Context, contestID, registrati
 		if !closed && q.MaxAttempts != nil && len(submissions) >= *q.MaxAttempts {
 			closed = true
 		}
-		if closed {
-			continue
-		}
-		if !haveFrontier || q.Ord < frontierOrd {
-			frontier = q.ID
-			frontierOrd = q.Ord
-			haveFrontier = true
+		if !closed && q.Ord < lowest {
+			lowest = q.Ord
 		}
 	}
-	return frontier, nil
+	if lowest == math.MaxInt {
+		return math.MaxInt, nil
+	}
+	return max(lowest, g.reached[registrationID]), nil
 }
 
 // All lists the stored submissions for a registration and question, in

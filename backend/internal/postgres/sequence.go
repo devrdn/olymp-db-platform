@@ -2,13 +2,12 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"math"
 
 	"github.com/devrdn/olymp-db-platform/backend/internal/contests"
 	"github.com/devrdn/olymp-db-platform/backend/internal/platform/storage"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -47,64 +46,66 @@ func questionClosed(alias, registration string) string {
 	)`
 }
 
+// questionReached is the condition that position ord is at or below the
+// highest one the registration in parameter registration reached: a rejudge
+// reopened an earlier question, and what the participant had opened stays
+// open. A registration never rejudged reached nothing. ord is a column.
+func questionReached(ord, registration string) string {
+	return `(` + ord + ` <= ` + reachedOrd(registration) + `)`
+}
+
+// reachedOrd is the registration's reached position, 0 when a rejudge never
+// set one.
+func reachedOrd(registration string) string {
+	return `COALESCE((SELECT r.sequence_reached_ord FROM registrations r WHERE r.id = ` + registration + `), 0)`
+}
+
+// earlierClosed is the condition that every question of the contest in
+// parameter contest ordered before position ord is closed for the
+// registration, hidden ones included (§6.1.1). NOT EXISTS stops at the first
+// unclosed question.
+func earlierClosed(contest, ord, registration string) string {
+	return `NOT EXISTS (
+			SELECT 1 FROM questions earlier
+			WHERE earlier.contest_id = ` + contest + ` AND earlier.ord < ` + ord + `
+			  AND NOT ` + questionClosed("earlier", registration) + `
+		)`
+}
+
 // questionReachable is the condition that question alias, of the contest in
 // parameter contest, is one the registration's participant can see: visible
-// and, when the boolean parameter sequential holds, closed or with every
-// question ordered before it closed, hidden ones included (§6.1.1), which is
-// contests.Reader's notion of a question that is not locked.
+// and, when the boolean parameter sequential holds, closed, reached, or with
+// every question before it closed, which is contests.Reader's notion of a
+// question that is not locked.
 func questionReachable(alias, contest, registration, sequential string) string {
 	return `(` + alias + `.contest_id = ` + contest + ` AND ` + alias + `.is_visible AND (
 		NOT ` + sequential + `
 		OR ` + questionClosed(alias, registration) + `
-		OR NOT EXISTS (
-			SELECT 1 FROM questions earlier
-			WHERE earlier.contest_id = ` + contest + ` AND earlier.ord < ` + alias + `.ord
-			  AND NOT ` + questionClosed("earlier", registration) + `
-		)
+		OR ` + questionReached(alias+".ord", registration) + `
+		OR ` + earlierClosed(contest, alias+".ord", registration) + `
 	))`
 }
 
-// Open reports whether every question of contestID ordered strictly before
-// ord is closed for registrationID: answered correctly, or every attempt
-// spent.
-//
-// NOT EXISTS stops at the first open question. The subqueries use the UNIQUE
-// (registration_id, question_id, attempt_no) index on submissions and the
-// UNIQUE (contest_id, ord) index on questions (CLAUDE.md rule 7), so the cost
-// grows with the preceding questions only.
-func (r *Sequence) Open(ctx context.Context, contestID, registrationID uuid.UUID, ord int) (bool, error) {
-	var open bool
+// OpenThrough returns the highest position open to registrationID: the
+// larger of the lowest question not closed and the reached position, or
+// math.MaxInt when every question is closed. Hidden questions count
+// (§6.1.1). The subqueries use the UNIQUE (registration_id, question_id,
+// attempt_no) index on submissions, the UNIQUE (contest_id, ord) index on
+// questions and the registrations primary key (CLAUDE.md rule 7).
+func (r *Sequence) OpenThrough(ctx context.Context, contestID, registrationID uuid.UUID) (int, error) {
+	var lowest *int
+	var reached int
 	err := r.querier(ctx).QueryRow(ctx, `
-		SELECT NOT EXISTS (
-			SELECT 1
-			FROM questions q
-			WHERE q.contest_id = $1 AND q.ord < $2
-			  AND NOT `+questionClosed("q", "$3")+`
-		)`, contestID, ord, registrationID).Scan(&open)
+		SELECT (SELECT MIN(q.ord)
+		        FROM questions q
+		        WHERE q.contest_id = $1 AND NOT `+questionClosed("q", "$2")+`),
+		       `+reachedOrd("$2"),
+		contestID, registrationID).Scan(&lowest, &reached)
 	if err != nil {
-		return false, fmt.Errorf("check sequential progress for contest %s: %w", contestID, err)
+		return 0, fmt.Errorf("find the open positions for contest %s: %w", contestID, err)
 	}
-	return open, nil
-}
-
-// Frontier returns the lowest-ord question of contestID that is not closed
-// for registrationID, or uuid.Nil when all are closed. Hidden questions count,
-// as in Open (§6.1.1). It uses the same indexes as Open.
-func (r *Sequence) Frontier(ctx context.Context, contestID, registrationID uuid.UUID) (uuid.UUID, error) {
-	var id uuid.UUID
-	err := r.querier(ctx).QueryRow(ctx, `
-		SELECT q.id
-		FROM questions q
-		WHERE q.contest_id = $1
-		  AND NOT `+questionClosed("q", "$2")+`
-		ORDER BY q.ord
-		LIMIT 1`, contestID, registrationID).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		// Every question is closed.
-		return uuid.Nil, nil
+	if lowest == nil {
+		return math.MaxInt, nil
 	}
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("find the open question for contest %s: %w", contestID, err)
-	}
-	return id, nil
+	return max(*lowest, reached), nil
 }

@@ -33,9 +33,9 @@ var (
 	// lost the race. It is participant-facing: resubmitting is the remedy.
 	ErrTooManyAttemptConflicts = errors.New("too many concurrent submissions to this question; try again")
 	// ErrQuestionNotOpen is a question not reachable yet: progression is
-	// sequential (§6.1.1) and an earlier question is not closed. The server
-	// enforces this; hiding the question in the UI does not stop a direct
-	// request.
+	// sequential (§6.1.1), an earlier question is not closed and the
+	// participant never reached this one. The server enforces this; hiding
+	// the question in the UI does not stop a direct request.
 	ErrQuestionNotOpen = errors.New("this question has not opened yet")
 	// ErrNotAChoice is a value for a choice question that is not exactly one
 	// of its option identifiers. Grading free text would let a string matching
@@ -188,9 +188,9 @@ func (s *Service) Submit(ctx context.Context, cmd SubmitCommand) (SubmitOutcome,
 	// A hidden question is graded like a visible one: ByID never filters on
 	// IsVisible, and "not shown" is not "not answerable" (§6.1).
 
-	// §6.1.1: in a sequential contest, every earlier question must be closed.
+	// §6.1.1: in a sequential contest, the question must be open to the participant.
 	if cmd.Contest.SequentialActive() {
-		open, err := s.sequence.Open(ctx, cmd.Contest.ID, cmd.Participant.ID, q.Ord)
+		open, err := questionOpen(ctx, s.sequence, cmd.Contest.ID, cmd.Participant.ID, q.Ord)
 		if err != nil {
 			return SubmitOutcome{}, fmt.Errorf("check whether question %s has opened: %w", q.ID, err)
 		}

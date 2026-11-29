@@ -927,7 +927,7 @@ describe("a question without a title", () => {
   });
 });
 
-// docs/ARCHITECTURE.md §6.1.1: past the frontier the server sends a number
+// docs/ARCHITECTURE.md §6.1.1: past the open questions the server sends a number
 // and nothing else, and the screen shows exactly that.
 describe("a locked question", () => {
   const t = en.participant.play.questions;

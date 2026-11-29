@@ -32,6 +32,7 @@ func TestTheFakeHonoursTheRepositoryContract(t *testing.T) {
 				return id
 			},
 			Close: repo.Close,
+			Reach: repo.Reach,
 			NewStaff: func() (uuid.UUID, string) {
 				n++
 				id, login := uuid.New(), "staff-"+string(rune('a'+n))

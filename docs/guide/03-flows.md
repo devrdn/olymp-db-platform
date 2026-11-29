@@ -765,7 +765,7 @@ sequenceDiagram
     H->>H: then the participation gate, all before the body is parsed
     H->>S: Submit(SubmitCommand)
     S->>S: participation gate again, at most 1000 characters, question in this contest
-    S->>DB: sequential mode - is every earlier question closed
+    S->>DB: sequential mode - is the question open to the participant
     S->>S: a choice must name an option, record the start (an individual clock starts with it)
     S->>S: writeDeadline is Deadline plus deadline grace, grade once
     S->>DB: Submissions.Insert - attempt number, cap, now() before deadline, points minus penalty

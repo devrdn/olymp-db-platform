@@ -86,15 +86,19 @@ type ParticipantQuestion struct {
 	// Correct.
 	PointsAwarded int
 	// CanAnswer reports whether Submit would accept an answer now: !Closed.
-	// Under sequential progression the one question neither Closed nor
-	// Locked is the frontier.
+	// Under sequential progression the questions neither Closed nor Locked
+	// are the open ones: the first unclosed, and after a rejudge any the
+	// participant had reached.
 	CanAnswer bool
 }
 
 // VisibleQuestion is a visible question in one language, without reference
 // answers, before Reader adds the participant's attempt state.
 type VisibleQuestion struct {
-	ID          uuid.UUID
+	ID uuid.UUID
+	// Ord is questions.ord, which sequential progression locks by; hidden
+	// questions leave gaps, so it is not the list position.
+	Ord         int
 	Kind        string
 	Points      int
 	IsBonus     bool
@@ -116,7 +120,7 @@ type VisibleQuestionRepository interface {
 // Questions returns the contest's visible questions in display order, in
 // lang, with this participant's attempt state. sequential must be the
 // contest's SequentialActive(), the same rule Submit checks; under it every
-// unclosed question past the frontier comes back Locked.
+// unclosed question past the open positions comes back Locked.
 func (r *Reader) Questions(ctx context.Context, contestID, registrationID uuid.UUID, lang string, sequential bool) ([]ParticipantQuestion, error) {
 	visible, err := r.questions.ForContest(ctx, contestID, lang)
 	if err != nil {
@@ -127,11 +131,11 @@ func (r *Reader) Questions(ctx context.Context, contestID, registrationID uuid.U
 		return nil, err
 	}
 
-	// The lowest unclosed question, hidden ones counted (§6.1.1), resolved
+	// The highest open position, hidden questions counted (§6.1.1), resolved
 	// once rather than per question.
-	var frontier uuid.UUID
+	var openThrough int
 	if sequential {
-		frontier, err = r.sequence.Frontier(ctx, contestID, registrationID)
+		openThrough, err = r.sequence.OpenThrough(ctx, contestID, registrationID)
 		if err != nil {
 			return nil, err
 		}
@@ -142,7 +146,7 @@ func (r *Reader) Questions(ctx context.Context, contestID, registrationID uuid.U
 		position := i + 1
 		used := stats[q.ID]
 		closed := isClosed(q.MaxAttempts, used)
-		if sequential && !closed && q.ID != frontier {
+		if sequential && !closed && q.Ord > openThrough {
 			out = append(out, ParticipantQuestion{Position: position, Locked: true})
 			continue
 		}
