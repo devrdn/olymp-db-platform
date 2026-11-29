@@ -2661,6 +2661,8 @@ const ro = {
       "Termenul dumneavoastră pentru această olimpiadă a expirat.",
     registration_busy:
       "Răspunsul dumneavoastră nu a putut fi înregistrat acum. Încercați din nou peste un moment.",
+    rejudge_busy:
+      "Participanții răspund chiar acum. Reluați recalcularea peste un moment.",
     question_not_open:
       "Această olimpiadă răspunde la întrebări în ordine. Răspundeți mai întâi la cea anterioară.",
     too_many_connections:

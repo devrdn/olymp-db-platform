@@ -177,7 +177,7 @@ func waitForABackendBlockedBy(t *testing.T, blocker int32) error {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return fmt.Errorf("no recount ever waited for backend %d", blocker)
+	return fmt.Errorf("no backend ever waited on a lock backend %d holds", blocker)
 }
 
 func TestRefreshScoreRefusesToRunOutsideATransaction(t *testing.T) {

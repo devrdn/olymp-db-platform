@@ -2897,6 +2897,8 @@ const en = {
       "Your own deadline for this contest has passed.",
     registration_busy:
       "Your answer could not be recorded just now. Try again in a moment.",
+    rejudge_busy:
+      "Participants are answering right now. Try the rejudge again in a moment.",
     question_not_open:
       "This contest answers questions in order. Answer the earlier one first.",
     too_many_connections:

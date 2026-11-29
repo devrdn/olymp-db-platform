@@ -17,6 +17,10 @@ const uniqueViolation = "23505"
 // lock (lock_timeout).
 const lockNotAvailable = "55P03"
 
+// queryCanceled is the SQLSTATE for a statement ended by statement_timeout or
+// a cancel request.
+const queryCanceled = "57014"
+
 // foreignKeyViolation is the SQLSTATE for a row naming a missing parent.
 const foreignKeyViolation = "23503"
 

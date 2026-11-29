@@ -22,7 +22,7 @@ func Errors() []error {
 		ErrInvalidPolicy, ErrInvalidRole, ErrUnknownLanguage,
 		ErrRosterTooLarge, ErrQueryTooLong,
 		ErrAnswerTooLong, ErrNotAChoice, ErrQuestionClosed,
-		ErrQuestionNotOpen, ErrRegistrationBusy,
+		ErrQuestionNotOpen, ErrRegistrationBusy, ErrRejudgeBusy,
 		ErrBonusNeedsPoints, ErrVisibilityNeedsInviteOnly,
 	}
 }

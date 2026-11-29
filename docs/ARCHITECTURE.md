@@ -1136,6 +1136,7 @@ CREATE TABLE submissions (
     is_correct      boolean NOT NULL,
     points_awarded  int NOT NULL DEFAULT 0,
     submitted_at    timestamptz NOT NULL DEFAULT now(),
+    after_solve     boolean NOT NULL DEFAULT false, -- set by a rejudge on an attempt that follows the solving one: neither correct nor wrong
     UNIQUE (registration_id, question_id, attempt_no)
 );
 
@@ -3927,11 +3928,12 @@ heap.
 A counter cannot be made cheap to recompute; recomputation can be made
 unnecessary. Now each journal maintains a row per registration in
 `registration_activity`. Whether a correct answer had any successful query
-before it is decided once, at the moment of answering, and stored in
-`submissions.blind`. A registration's distinct addresses live in
-`registration_addresses`, one row per address, and which comparable queries
-whom executed successfully lives in `contest_query_fingerprints`, one row per
-registration and distinct query.
+before it is decided at the moment of answering and stored in
+`submissions.blind`; a rejudge, which can change which answers are correct,
+decides it again for the registrations it regrades, by the same definition.
+A registration's distinct addresses live in `registration_addresses`, one row
+per address, and which comparable queries whom executed successfully lives in
+`contest_query_fingerprints`, one row per registration and distinct query.
 
 - **Triggers maintain them, not the writing code** — for the same reason a
   trigger maintains `contest_id` elsewhere: no writer has to remember, and

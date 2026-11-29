@@ -583,6 +583,10 @@ var contestsErrors = joined(errorTable{
 	// was not recorded and a moment later it will be.
 	{err: contests.ErrRegistrationBusy, status: http.StatusServiceUnavailable, code: codeRegistrationBusy,
 		message: "The answer could not be recorded just now; try again in a moment", retryAfter: time.Second},
+	// Answers held the registrations past the rejudge's bounded wait; nothing
+	// was regraded and a moment later it can be.
+	{err: contests.ErrRejudgeBusy, status: http.StatusServiceUnavailable, code: codeRejudgeBusy,
+		message: "Participants are answering right now; try the rejudge again in a moment", retryAfter: time.Second},
 }, standingErrors)
 
 // notPublishableMessage is what an unready contest is told, with or without the

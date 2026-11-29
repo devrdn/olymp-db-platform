@@ -398,6 +398,8 @@ var (
 		"The participant's own deadline has passed, checked against the core database's own clock at the moment the answer was written — independent of whether the contest's status has caught up to it yet.")
 	codeRegistrationBusy = httpx.NewCode("registration_busy",
 		"The participant's registration was locked by another write for longer than an answer waits. Nothing was recorded; submitting again a moment later is the right response, and `Retry-After` says how soon.")
+	codeRejudgeBusy = httpx.NewCode("rejudge_busy",
+		"A rejudge waited for its participants' registrations longer than it may, because answers to them were being written. Nothing was regraded; running the rejudge again a moment later is the right response, and `Retry-After` says how soon.")
 	codeQuestionNotOpen = httpx.NewCode("question_not_open",
 		"The contest answers questions in sequence and a question ordered before this one is not closed yet — not answered correctly, and not out of attempts. Answer the earlier one first.")
 

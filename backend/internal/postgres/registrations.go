@@ -354,39 +354,51 @@ const lockRegistrationSQL = `SELECT 1 FROM registrations WHERE id = $1 FOR NO KE
 
 // Lock takes the registration's row lock for the rest of the transaction,
 // waiting at most registrationLockWait.
-//
-// The bound covers the lock statement only: lock_timeout is set for it and put
-// back right after. Later statements of the answer (the insert's trigger
-// writes registration_activity, which the query journal and the monitor write
-// without this lock) wait as they always did, and a timeout there is not a
-// busy registration.
 func (r *Registrations) Lock(ctx context.Context, registrationID uuid.UUID) error {
 	if err := requireRegistrationTx(ctx); err != nil {
 		return err
 	}
-	querier := r.querier(ctx)
-	var previous string
-	var found bool
-	batch := &pgx.Batch{}
-	batch.Queue(`SELECT current_setting('lock_timeout')`).QueryRow(func(row pgx.Row) error { return row.Scan(&previous) })
-	batch.Queue(`SELECT set_config('lock_timeout', $1, true)`, registrationLockWait.String()).Exec(func(pgconn.CommandTag) error { return nil })
-	batch.Queue(lockRegistrationSQL, registrationID).Exec(func(tag pgconn.CommandTag) error {
-		found = tag.RowsAffected() > 0
-		return nil
-	})
-	err := querier.SendBatch(ctx, batch).Close()
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == lockNotAvailable {
-		return contests.ErrRegistrationBusy
-	}
+	found := false
+	err := lockRows(ctx, r.querier(ctx), registrationLockWait, contests.ErrRegistrationBusy,
+		func(rows pgx.Rows) error {
+			found = rows.Next()
+			return nil
+		}, lockRegistrationSQL, registrationID)
 	if err != nil {
 		return fmt.Errorf("lock the registration: %w", err)
 	}
-	if _, err := querier.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, previous); err != nil {
-		return fmt.Errorf("restore the lock timeout after locking the registration: %w", err)
-	}
 	if !found {
 		return contests.ErrParticipantNotFound
+	}
+	return nil
+}
+
+// lockRows runs lock, a statement that takes row locks, and hands its rows to
+// read. A wait for any one of those locks longer than wait is answered busy,
+// and so is the statement timeout: lock_timeout bounds each row's lock, so a
+// statement behind several held rows can run out of its whole time first.
+//
+// The bound covers the lock statement only: lock_timeout is set for it and put
+// back right after. Later statements of the transaction (an answer's insert
+// trigger writes registration_activity, which the query journal and the
+// monitor write without this lock) wait as they always did, and a timeout
+// there is not a busy registration.
+func lockRows(ctx context.Context, querier storage.Querier, wait time.Duration, busy error, read func(pgx.Rows) error, lock string, args ...any) error {
+	var previous string
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT current_setting('lock_timeout')`).QueryRow(func(row pgx.Row) error { return row.Scan(&previous) })
+	batch.Queue(`SELECT set_config('lock_timeout', $1, true)`, wait.String()).Exec(func(pgconn.CommandTag) error { return nil })
+	batch.Queue(lock, args...).Query(read)
+	err := querier.SendBatch(ctx, batch).Close()
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (pgErr.Code == lockNotAvailable || pgErr.Code == queryCanceled) {
+		return busy
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := querier.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, previous); err != nil {
+		return fmt.Errorf("restore the lock timeout: %w", err)
 	}
 	return nil
 }

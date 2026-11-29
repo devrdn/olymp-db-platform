@@ -746,6 +746,10 @@
       "meaning": "No event registration with that identifier."
     },
     {
+      "code": "rejudge_busy",
+      "meaning": "A rejudge waited for its participants' registrations longer than it may, because answers to them were being written. Nothing was regraded; running the rejudge again a moment later is the right response, and `Retry-After` says how soon."
+    },
+    {
       "code": "reset_link_invalid",
       "meaning": "The password reset link cannot be used: it is unknown, already used, replaced by a newer one, past its thirty minutes, or its account can no longer be reached by email. Deliberately one answer. Ask for a new link."
     },

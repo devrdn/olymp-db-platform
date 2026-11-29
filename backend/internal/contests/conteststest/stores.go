@@ -1188,6 +1188,12 @@ func NewScores(questions *Questions, submissions *Submissions) *Scores {
 
 // Total mirrors postgres.scoreTotal.
 func (s *Scores) Total(registrationID uuid.UUID) int {
+	return s.totalWith(registrationID, nil)
+}
+
+// totalWith is Total with the grade of each submission regraded names taken
+// from it instead of the store.
+func (s *Scores) totalWith(registrationID uuid.UUID, regraded map[uuid.UUID]contests.RegradedRow) int {
 	awarded, credit, penalty := 0, 0, 0
 	for key, recorded := range s.submissions.byKey {
 		if key.registrationID != registrationID {
@@ -1195,6 +1201,9 @@ func (s *Scores) Total(registrationID uuid.UUID) int {
 		}
 		q := s.questions.byID[key.questionID]
 		for _, sub := range recorded {
+			if grade, ok := regraded[sub.ID]; ok {
+				sub.IsCorrect, sub.PointsAwarded = grade.IsCorrect, grade.PointsAwarded
+			}
 			awarded += sub.PointsAwarded
 			switch {
 			case !sub.IsCorrect:

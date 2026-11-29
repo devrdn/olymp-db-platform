@@ -587,6 +587,8 @@ func TestEveryContestsErrorHasItsAnswer(t *testing.T) {
 			message: "The deadline for this contest has passed"},
 		contests.ErrRegistrationBusy: {status: http.StatusServiceUnavailable, code: "registration_busy",
 			message: "The answer could not be recorded just now; try again in a moment", retryAfter: "1"},
+		contests.ErrRejudgeBusy: {status: http.StatusServiceUnavailable, code: "rejudge_busy",
+			message: "Participants are answering right now; try the rejudge again in a moment", retryAfter: "1"},
 	}
 
 	declared := map[string]bool{}

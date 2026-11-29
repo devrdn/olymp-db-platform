@@ -60,6 +60,10 @@ type Submission struct {
 	IsCorrect      bool
 	PointsAwarded  int
 	SubmittedAt    time.Time
+	// AfterSolve marks an attempt a rejudge found to follow the one that
+	// solved the question: it is neither correct nor wrong. Insert never
+	// sets it.
+	AfterSolve bool
 }
 
 // SubmissionRequest is what Insert needs to write one row. MaxAttempts is the
