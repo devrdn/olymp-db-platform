@@ -396,13 +396,24 @@ func answerMatcher(a Answer) (func(value string) bool, error) {
 // by identifier only, never the pattern, so a reference answer never reaches
 // a log.
 func (s *Service) grader(ctx context.Context, q Question) func(value string) bool {
+	return q.answerTest(func(a Answer) {
+		if s.log != nil {
+			s.log.ErrorContext(ctx, "a reference answer's pattern does not compile",
+				"question_id", q.ID, "answer_id", a.ID)
+		}
+	})
+}
+
+// answerTest is q's reference answers as one test of a value, each answer's
+// matcher built once for every value tested. broken, when not nil, is told of
+// an answer whose pattern does not compile, which then matches nothing.
+func (q Question) answerTest(broken func(Answer)) func(value string) bool {
 	matchers := make([]func(string) bool, 0, len(q.Answers))
 	for _, a := range q.Answers {
 		matches, err := answerMatcher(a)
 		if err != nil {
-			if s.log != nil {
-				s.log.ErrorContext(ctx, "a reference answer's pattern does not compile",
-					"question_id", q.ID, "answer_id", a.ID)
+			if broken != nil {
+				broken(a)
 			}
 			continue
 		}

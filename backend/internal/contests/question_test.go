@@ -213,6 +213,31 @@ func TestCorrectChoicesMatchesARegexAgainstTheWholeOption(t *testing.T) {
 	}
 }
 
+// The publish gate and the choice-cap warning count correct options under
+// the contest's row lock, and in the scheduler's tick: each pattern is
+// compiled once, not once per option. Twenty options must cost no more
+// allocations than one, beyond the matching itself.
+func TestCorrectChoicesCompilesEachAnswerOnce(t *testing.T) {
+	withOptions := func(n int) contests.Question {
+		q := contests.Question{Kind: contests.KindChoice}
+		for i := range n {
+			q.ChoiceIDs = append(q.ChoiceIDs, fmt.Sprintf("option-%d", i))
+		}
+		for i := range 20 {
+			q.Answers = append(q.Answers, contests.Answer{MatchKind: contests.MatchRegex, Value: fmt.Sprintf("(?i)none-%d[a-z]+", i)})
+		}
+		return q
+	}
+	one, twenty := withOptions(1), withOptions(20)
+
+	perOne := testing.AllocsPerRun(20, func() { one.CorrectChoices() })
+	perTwenty := testing.AllocsPerRun(20, func() { twenty.CorrectChoices() })
+
+	if perTwenty > 2*perOne {
+		t.Errorf("CorrectChoices() allocates %.0f times for 20 options and %.0f for 1, want the patterns compiled once", perTwenty, perOne)
+	}
+}
+
 func TestAnswerRejectsAnEmptyValue(t *testing.T) {
 	a := contests.Answer{MatchKind: contests.MatchExactCI, Value: "  "}
 

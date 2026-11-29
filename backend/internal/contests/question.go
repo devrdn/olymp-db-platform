@@ -191,15 +191,13 @@ func (q Question) HasChoice(id string) bool {
 }
 
 // CorrectChoices counts the options that grade as correct, each at most once,
-// using the same matcher Submit grades with.
+// using the same test Submit grades with.
 func (q Question) CorrectChoices() int {
+	matches := q.answerTest(nil)
 	n := 0
 	for _, id := range q.ChoiceIDs {
-		for _, a := range q.Answers {
-			if matches, err := answerMatcher(a); err == nil && matches(id) {
-				n++
-				break
-			}
+		if matches(id) {
+			n++
 		}
 	}
 	return n
