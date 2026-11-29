@@ -59,3 +59,37 @@ describe("saveAtVersion, the version the save stored", () => {
     });
   });
 });
+
+describe("saveAtVersion, the body of the answer", () => {
+  const path = `/contests/${contestId}/questions/q/answers`;
+
+  test("is dropped unless the save says what of it the form takes", async () => {
+    serverRequest.mockResolvedValueOnce({ choice_cap_exceeded: true });
+
+    expect(await saveAtVersion(contestId, renderedAt("3"), path, { method: "PUT" })).toEqual({ ok: true });
+  });
+
+  test("gives the form what the save takes of it, beside the version", async () => {
+    serverRequest.mockImplementationOnce(async (_path: string, init: RequestOptions) => {
+      init.onHeaders?.(new Headers({ [CONTEST_VERSION_HEADER]: "4" }));
+      return { choice_cap_exceeded: true, answers: [] };
+    });
+
+    const success = (body: unknown) => ({ capped: (body as { choice_cap_exceeded: boolean }).choice_cap_exceeded });
+    expect(await saveAtVersion(contestId, renderedAt("3"), path, { method: "PUT" }, { success })).toEqual({
+      ok: true,
+      version: 4,
+      capped: true,
+    });
+  });
+
+  // `ok`, `code` and `version` are the state's own: a body cannot put a code
+  // beside `ok` or replace the stored version.
+  test("never lets the body name the state's own fields", () => {
+    const at = renderedAt("3");
+    // @ts-expect-error a code would sit beside `ok: true`
+    void (() => saveAtVersion(contestId, at, path, { method: "PUT" }, { success: () => ({ code: "x" }) }));
+    // @ts-expect-error the stored version is the header's
+    void (() => saveAtVersion(contestId, at, path, { method: "PUT" }, { success: () => ({ version: 9 }) }));
+  });
+});

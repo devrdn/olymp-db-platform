@@ -13,7 +13,7 @@ vi.mock("@/lib/api/server", async (importOriginal) => ({
 
 import { ApiError } from "@/lib/api/client";
 
-import { saveQuestionAction } from "./actions";
+import { saveAnswersAction, saveQuestionAction } from "./actions";
 
 const contestId = "11111111-1111-1111-1111-111111111111";
 const questionId = "22222222-2222-2222-2222-222222222222";
@@ -77,6 +77,64 @@ describe("saveQuestionAction", () => {
     const state = await saveQuestionAction({}, form([["contestId", contestId], ["questionId", ".."]]));
 
     expect(state).toEqual({ code: "invalid_question_id" });
+    expect(serverRequest).not.toHaveBeenCalled();
+  });
+});
+
+/** What the editor of a running contest submits: the frozen fields are disabled, so only the answers and the hidden fields. */
+function answersForm(): FormData {
+  return form([
+    ["contestId", contestId],
+    ["questionId", questionId],
+    ["expectedVersion", "7"],
+    ["points", "5"],
+    ["answerValue", "the butler"],
+    ["answerKind", "exact_ci"],
+    ["answerValue", ""],
+    ["answerKind", "exact"],
+  ]);
+}
+
+describe("saveAnswersAction", () => {
+  test("sends the answers alone at the version it was rendered at, then re-reads the contest's pages", async () => {
+    serverRequest.mockResolvedValueOnce({ choice_cap_exceeded: false });
+
+    expect(await saveAnswersAction({}, answersForm())).toEqual({ ok: true, choiceCapExceeded: false });
+
+    expect(serverRequest).toHaveBeenCalledWith(`/contests/${contestId}/questions/${questionId}/answers`, {
+      method: "PUT",
+      body: { answers: [{ match_kind: "exact_ci", value: "the butler" }], expected_version: 7 },
+      onHeaders: expect.any(Function),
+    });
+    expect(revalidatePath).toHaveBeenCalledWith(`/contests/${contestId}`, "layout");
+  });
+
+  // The attempt limit is frozen after the start, so the API warns rather than refuses.
+  test("hands on the warning that the attempt limit no longer stops anybody trying every option", async () => {
+    serverRequest.mockResolvedValueOnce({ choice_cap_exceeded: true });
+
+    expect(await saveAnswersAction({}, answersForm())).toEqual({ ok: true, choiceCapExceeded: true });
+  });
+
+  test("hands back the server's refusal", async () => {
+    serverRequest.mockRejectedValueOnce(new ApiError("no_reference_answer", 422, "none left"));
+
+    expect(await saveAnswersAction({}, answersForm())).toEqual({ code: "no_reference_answer" });
+  });
+
+  test("never sends a request for an identifier that would move the path", async () => {
+    const data = answersForm();
+    data.set("questionId", "../../status");
+
+    expect(await saveAnswersAction({}, data)).toEqual({ code: "invalid_question_id" });
+    expect(serverRequest).not.toHaveBeenCalled();
+  });
+
+  test("refuses a match it has no wording for without asking the server", async () => {
+    const data = answersForm();
+    data.set("answerKind", "vibes");
+
+    expect(await saveAnswersAction({}, data)).toEqual({ code: "invalid_request" });
     expect(serverRequest).not.toHaveBeenCalled();
   });
 });

@@ -3,9 +3,9 @@ import { MATCH_KINDS, QUESTION_KINDS } from "@/lib/api/content-terms";
 import { MAX_PENALTY_PCT } from "@/lib/api/contests-terms";
 
 /**
- * Reads the whole editor form into one request, which the API writes in one
- * transaction. Separate from the Server Action so the parsing, where the
- * judgement is, has tests.
+ * Reads the editor form into a request: the whole question, which the API
+ * writes in one transaction, or after the start its answers alone. Separate
+ * from the Server Actions so the parsing, where the judgement is, has tests.
  */
 
 export type QuestionBody = {
@@ -89,6 +89,32 @@ export function questionFrom(form: FormData): Parsed {
     (texts[lang].choices ??= {})[choiceId] = label;
   }
 
+  const answers = answersFrom(form);
+  if (!answers.ok) return answers;
+
+  return {
+    ok: true,
+    body: {
+      kind,
+      points: Math.floor(points),
+      max_attempts,
+      penalty_pct,
+      is_visible: form.get("isVisible") === "on",
+      is_bonus: form.get("isBonus") === "on",
+      choice_ids,
+      texts,
+      answers: answers.answers,
+    },
+  };
+}
+
+/**
+ * The answer rows alone, for the whole question and for the answers-only save
+ * after the start, which reads nothing else of the form.
+ */
+export function answersFrom(
+  form: FormData,
+): { ok: true; answers: QuestionBody["answers"] } | { ok: false; code: string } {
   const values = form.getAll("answerValue").map(String);
   const kinds = form.getAll("answerKind").map(String);
 
@@ -104,19 +130,5 @@ export function questionFrom(form: FormData): Parsed {
     }
     answers.push({ match_kind: matchKind as MatchKind, value });
   }
-
-  return {
-    ok: true,
-    body: {
-      kind,
-      points: Math.floor(points),
-      max_attempts,
-      penalty_pct,
-      is_visible: form.get("isVisible") === "on",
-      is_bonus: form.get("isBonus") === "on",
-      choice_ids,
-      texts,
-      answers,
-    },
-  };
+  return { ok: true, answers };
 }

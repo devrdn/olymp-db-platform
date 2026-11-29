@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  answersEditable,
   contentEditable,
   coverHref,
   hasEnded,
@@ -30,6 +31,7 @@ describe("the status predicates", () => {
   // draft, published, running, finished, archived
   test.each([
     ["contentEditable", contentEditable, [true, true, false, false, false]],
+    ["answersEditable", answersEditable, [true, true, true, true, false]],
     ["settingsEditable", settingsEditable, [true, true, true, false, false]],
     ["prizePlacesEditable", prizePlacesEditable, [true, true, true, true, false]],
     ["isLiveActivity", isLiveActivity, [false, true, true, false, false]],

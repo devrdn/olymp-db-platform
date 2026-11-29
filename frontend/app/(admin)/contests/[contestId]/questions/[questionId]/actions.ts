@@ -1,12 +1,17 @@
 "use server";
 
+import { savedAnswersSchema } from "@/lib/api/content";
 import { isId } from "@/lib/api/ids";
 import type { ActionState } from "@/lib/api/server";
 
 import { saveAtVersion } from "../../save-at-version";
-import { questionFrom } from "./question-form";
+import { answersFrom, questionFrom } from "./question-form";
 
-export type QuestionState = ActionState;
+/**
+ * The editor's state after a save of either kind; `choiceCapExceeded` comes
+ * only with answers saved after the start.
+ */
+export type QuestionState = ActionState & { choiceCapExceeded?: boolean };
 
 type Ids = { contestId: string; questionId: string };
 
@@ -35,4 +40,28 @@ export async function saveQuestionAction(
     method: "PUT",
     body: parsed.body,
   });
+}
+
+/**
+ * Saves the reference answers alone, the one part of a question that stays
+ * open once the contest has started (`answersEditable`). It regrades nothing:
+ * a rejudge does.
+ */
+export async function saveAnswersAction(
+  _previous: QuestionState,
+  form: FormData,
+): Promise<QuestionState> {
+  const at = ids(form);
+  if (!at) return { code: "invalid_question_id" };
+
+  const parsed = answersFrom(form);
+  if (!parsed.ok) return { code: parsed.code };
+
+  return saveAtVersion(
+    at.contestId,
+    form,
+    `/contests/${at.contestId}/questions/${at.questionId}/answers`,
+    { method: "PUT", body: { answers: parsed.answers } },
+    { success: (body) => savedAnswersSchema.parse(body) },
+  );
 }

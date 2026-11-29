@@ -986,6 +986,7 @@ const ro = {
       removing: "Se șterge",
       confirmRemove: "Ștergeți această întrebare și răspunsurile ei?",
       frozen: "Olimpiada a început. Întrebările nu mai pot fi schimbate.",
+      frozenAnswersOpen: "Olimpiada a început. Întrebările nu mai pot fi schimbate, în afară de răspunsurile de referință, care se pot corecta în continuare pe pagina fiecărei întrebări.",
     },
     question: {
       back: "← Toate întrebările",
@@ -1049,6 +1050,9 @@ const ro = {
         addRow: "Încă un răspuns",
         removeHint: "Goliți un răspuns și salvați pentru a-l elimina.",
         regexHint: "O expresie regulată trebuie să se potrivească cu întregul răspuns, ca și cum ar fi scrisă între ^ și $: (?i)john\\s+smith acceptă „John Smith”, dar nu o listă care doar îl conține. Spațiile din jurul răspunsului trimis sunt ignorate.",
+        afterStart: "Olimpiada a început, așa că doar răspunsurile de referință mai pot fi schimbate. Salvarea lor nu schimbă de la sine niciun punctaj: răspunsurile deja trimise sunt verificate din nou de o recalculare.",
+        rejudge: "Recalculați această întrebare",
+        choiceCapExceeded: "Cu aceste răspunsuri, limita de încercări nu mai împiedică trimiterea variantelor una după alta până la una corectă: limita trebuie să fie cel mult numărul de variante minus numărul de variante corecte. Olimpiada a început, iar limita nu mai poate fi schimbată, așa că răspunsurile au fost totuși salvate.",
       },
     },
     people: {

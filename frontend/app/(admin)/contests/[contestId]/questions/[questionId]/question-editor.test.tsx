@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { Question } from "@/lib/api/content";
+import type { ContestStatus } from "@/lib/api/contests";
 import { getDictionary, type Dictionary } from "@/lib/i18n/dictionary";
+import { messageForCode } from "@/lib/i18n/errors";
 import { fill } from "@/lib/i18n/fill";
 
 // The real Server Action would pull in Next's server runtime; `vi.hoisted`
@@ -15,7 +17,14 @@ const { saveQuestionAction } = vi.hoisted(() => ({
     return { ok: true };
   }),
 }));
-vi.mock("./actions", () => ({ saveQuestionAction }));
+const { saveAnswersAction } = vi.hoisted(() => ({
+  saveAnswersAction: vi.fn(async (previous: unknown, form: FormData) => {
+    void previous;
+    void form;
+    return { ok: true, choiceCapExceeded: false } as { ok?: true; code?: string; choiceCapExceeded?: boolean };
+  }),
+}));
+vi.mock("./actions", () => ({ saveQuestionAction, saveAnswersAction }));
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
@@ -32,7 +41,27 @@ beforeAll(async () => {
 
 beforeEach(() => {
   saveQuestionAction.mockClear();
+  saveAnswersAction.mockClear();
 });
+
+// The editor as the question page renders it: a points contest in English with
+// one other visible question and final.
+function editorOf(contest: { id: string; version: number; status: ContestStatus }, q: Question) {
+  return (
+    <QuestionEditor
+      contest={contest}
+      question={q}
+      languages={["en"]}
+      scoring="points"
+      sequentialActive={false}
+      otherVisibleQuestions={1}
+      otherVisibleFinals={1}
+      dict={dict}
+    />
+  );
+}
+
+const draft = (version: number) => ({ id: "c1", version, status: "draft" as const });
 
 function question(overrides: Partial<Question> = {}): Question {
   return {
@@ -57,10 +86,9 @@ describe("QuestionEditor, the penalty and the sequential warning", () => {
     const user = userEvent.setup();
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: "draft" }}
         question={question({ points: 10, penaltyPct: 20 })}
         languages={["en"]}
-        editable
         scoring="points"
         sequentialActive={false}
         otherVisibleQuestions={1}
@@ -87,10 +115,9 @@ describe("QuestionEditor, the penalty and the sequential warning", () => {
     const user = userEvent.setup();
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: "draft" }}
         question={question({ maxAttempts: undefined })}
         languages={["en"]}
-        editable
         scoring="points"
         sequentialActive
         otherVisibleQuestions={1}
@@ -115,10 +142,9 @@ describe("QuestionEditor, the penalty and the sequential warning", () => {
     const user = userEvent.setup();
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: "draft" }}
         question={question({ maxAttempts: undefined })}
         languages={["en"]}
-        editable
         scoring="icpc"
         sequentialActive
         otherVisibleQuestions={1}
@@ -138,10 +164,9 @@ describe("QuestionEditor, the penalty and the sequential warning", () => {
   test("says nothing about unlimited attempts under ICPC when the order is free", () => {
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: "draft" }}
         question={question({ maxAttempts: undefined })}
         languages={["en"]}
-        editable
         scoring="icpc"
         sequentialActive={false}
         otherVisibleQuestions={1}
@@ -158,10 +183,9 @@ describe("QuestionEditor, the penalty and the sequential warning", () => {
     const user = userEvent.setup();
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: "draft" }}
         question={question({ kind: "final", maxAttempts: undefined })}
         languages={["en"]}
-        editable
         scoring="winner"
         sequentialActive={false}
         otherVisibleQuestions={1}
@@ -180,10 +204,9 @@ describe("QuestionEditor, the penalty and the sequential warning", () => {
   test("says nothing about a final question's attempts outside winner mode", () => {
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: "draft" }}
         question={question({ kind: "final", maxAttempts: undefined })}
         languages={["en"]}
-        editable
         scoring="points"
         sequentialActive={false}
         otherVisibleQuestions={1}
@@ -198,10 +221,9 @@ describe("QuestionEditor, the penalty and the sequential warning", () => {
   test("says nothing about sequential order when this contest does not use it", () => {
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: "draft" }}
         question={question({ maxAttempts: undefined })}
         languages={["en"]}
-        editable
         scoring="points"
         sequentialActive={false}
         otherVisibleQuestions={1}
@@ -221,10 +243,9 @@ describe("QuestionEditor, rules on screen and explanations behind a question mar
   function renderChoice() {
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: "draft" }}
         question={question({ kind: "choice", choiceIds: ["a", "b"] })}
         languages={["en"]}
-        editable
         scoring="points"
         sequentialActive={false}
         otherVisibleQuestions={1}
@@ -281,10 +302,9 @@ describe("QuestionEditor, fields the scoring mode does not use", () => {
   function renderScored(scoring: "points" | "winner" | "icpc") {
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: "draft" }}
         question={question({ points: 10, penaltyPct: 20 })}
         languages={["en"]}
-        editable
         scoring={scoring}
         sequentialActive={false}
         otherVisibleQuestions={1}
@@ -354,10 +374,9 @@ describe("QuestionEditor, the bonus question", () => {
   function renderBonus(overrides: Partial<Question> = {}, scoring: "points" | "winner" | "icpc" = "points", editable = true) {
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: editable ? "draft" : "archived" }}
         question={question({ points: 4, penaltyPct: 25, ...overrides })}
         languages={["en"]}
-        editable={editable}
         scoring={scoring}
         sequentialActive={false}
         otherVisibleQuestions={1}
@@ -433,10 +452,9 @@ describe("QuestionEditor, the reference answers", () => {
   test("says that a regular expression must match the whole answer", () => {
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: "draft" }}
         question={question({ answers: [{ id: "a1", matchKind: "regex", value: "(?i)john\\s+smith" }] })}
         languages={["en"]}
-        editable
         scoring="points"
         sequentialActive={false}
         otherVisibleQuestions={1}
@@ -457,7 +475,7 @@ describe("QuestionEditor, the title", () => {
   function renderTitled(editable = true) {
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: editable ? "draft" : "archived" }}
         question={question({
           texts: {
             en: { title: "The culprit", bodyMd: "Who did it?", choices: {} },
@@ -465,7 +483,6 @@ describe("QuestionEditor, the title", () => {
           },
         })}
         languages={["en", "ro"]}
-        editable={editable}
         scoring="points"
         sequentialActive={false}
         otherVisibleQuestions={1}
@@ -538,10 +555,9 @@ describe("QuestionEditor, hiding the deciding question", () => {
   ) {
     render(
       <QuestionEditor
-        contest={{ id: "c1", version: 3 }}
+        contest={{ id: "c1", version: 3, status: editable ? "draft" : "archived" }}
         question={question(overrides)}
         languages={["en"]}
-        editable={editable}
         scoring={scoring}
         sequentialActive={false}
         otherVisibleQuestions={counts.otherVisibleQuestions}
@@ -635,26 +651,10 @@ describe("QuestionEditor, hiding the deciding question", () => {
 });
 
 describe("QuestionEditor, the version it was rendered at", () => {
-  function editorAt(version: number) {
-    return (
-      <QuestionEditor
-        contest={{ id: "c1", version }}
-        question={question()}
-        languages={["en"]}
-        editable
-        scoring="points"
-        sequentialActive={false}
-        otherVisibleQuestions={1}
-        otherVisibleFinals={1}
-        dict={dict}
-      />
-    );
-  }
-
   test("a save over a contest that moved since says so, and the reload starts the form over", async () => {
     saveQuestionAction.mockResolvedValueOnce({ code: "contest_changed" } as never);
     refresh.mockReset();
-    render(editorAt(3));
+    render(editorOf(draft(3), question()));
 
     await userEvent.click(screen.getByRole("button", { name: dict.workspace.question.save }));
     expect(await screen.findByRole("alert")).toHaveTextContent(dict.errors.contest_changed);
@@ -666,11 +666,11 @@ describe("QuestionEditor, the version it was rendered at", () => {
 
   // The save re-reads the page, whose contest now carries the moved version.
   test("a save sends the version it was rendered at, and the next one the version the page re-read", async () => {
-    const view = render(editorAt(3));
+    const view = render(editorOf(draft(3), question()));
 
     await userEvent.click(screen.getByRole("button", { name: dict.workspace.question.save }));
     expect(await screen.findByRole("status")).toHaveTextContent(dict.workspace.question.saved);
-    view.rerender(editorAt(4));
+    view.rerender(editorOf(draft(4), question()));
     await userEvent.click(screen.getByRole("button", { name: dict.workspace.question.save }));
 
     await vi.waitFor(() => expect(saveQuestionAction).toHaveBeenCalledTimes(2));
@@ -684,27 +684,14 @@ test("QuestionEditor, a reload after a refused save shows, and sends, the collea
   saveQuestionAction.mockClear();
   saveQuestionAction.mockResolvedValueOnce({ code: "contest_changed" } as never);
   const user = userEvent.setup();
-  const editorFor = (q: Question, version: number) => (
-    <QuestionEditor
-      contest={{ id: "c1", version }}
-      question={q}
-      languages={["en"]}
-      editable
-      scoring="points"
-      sequentialActive={false}
-      otherVisibleQuestions={1}
-      otherVisibleFinals={1}
-      dict={dict}
-    />
-  );
   const kind = (value: Question["kind"]) =>
     screen.getByRole("radio", { name: new RegExp(dict.workspace.questions.kind[value]) });
-  const view = render(editorFor(question({ kind: "text" }), 3));
+  const view = render(editorOf(draft(3), question({ kind: "text" })));
 
   await user.click(kind("final"));
   await user.click(screen.getByRole("button", { name: dict.workspace.question.save }));
   await user.click(await screen.findByRole("button", { name: dict.workspace.reload }));
-  view.rerender(editorFor(question({ kind: "choice", choiceIds: ["a", "b"] }), 4));
+  view.rerender(editorOf(draft(4), question({ kind: "choice", choiceIds: ["a", "b"] })));
 
   expect(kind("choice")).toBeChecked();
   await user.click(screen.getByRole("button", { name: dict.workspace.question.save }));
@@ -720,25 +707,12 @@ test("QuestionEditor, an edited draft keeps its kind over a newer question, is r
   saveQuestionAction.mockClear();
   saveQuestionAction.mockResolvedValueOnce({ code: "contest_changed" } as never);
   const user = userEvent.setup();
-  const editorFor = (q: Question, version: number) => (
-    <QuestionEditor
-      contest={{ id: "c1", version }}
-      question={q}
-      languages={["en"]}
-      editable
-      scoring="points"
-      sequentialActive={false}
-      otherVisibleQuestions={1}
-      otherVisibleFinals={1}
-      dict={dict}
-    />
-  );
   const kind = (value: Question["kind"]) =>
     screen.getByRole("radio", { name: new RegExp(dict.workspace.questions.kind[value]) });
-  const view = render(editorFor(question({ kind: "text" }), 3));
+  const view = render(editorOf(draft(3), question({ kind: "text" })));
 
   await user.click(kind("final"));
-  view.rerender(editorFor(question({ kind: "choice", choiceIds: ["a", "b"] }), 4));
+  view.rerender(editorOf(draft(4), question({ kind: "choice", choiceIds: ["a", "b"] })));
   expect(kind("final")).toBeChecked();
   await user.click(screen.getByRole("button", { name: dict.workspace.question.save }));
   await vi.waitFor(() => expect(saveQuestionAction).toHaveBeenCalledTimes(1));
@@ -746,4 +720,147 @@ test("QuestionEditor, an edited draft keeps its kind over a newer question, is r
   await user.click(await screen.findByRole("button", { name: dict.workspace.reload }));
 
   expect(kind("choice")).toBeChecked();
+});
+
+// Once the contest has started only the reference answers may change, through
+// their own action; a save of them changes no score until a rejudge, which the
+// editor then offers.
+describe("QuestionEditor, after the start", () => {
+  const t = () => dict.workspace.question;
+  const contestId = "0d6c1f3e-9a52-4b7e-8c1d-3f2a6b9e4c71";
+  const questionId = "5f1a8c22-1b4e-4a77-9f0d-2c5b8e91a4d6";
+  const written = () =>
+    question({
+      id: questionId,
+      maxAttempts: 3,
+      texts: { en: { title: "The culprit", bodyMd: "Who did it?", choices: {} } },
+      answers: [{ id: "a1", matchKind: "exact_ci", value: "the butler" }],
+    });
+  const choice = () =>
+    question({
+      id: questionId,
+      kind: "choice",
+      choiceIds: ["a", "b", "c"],
+      maxAttempts: 2,
+      texts: { en: { title: "", bodyMd: "Who did it?", choices: { a: "Ann", b: "Bob", c: "Cid" } } },
+      answers: [{ id: "a1", matchKind: "exact", value: "a" }],
+    });
+
+  const editorAt = (status: ContestStatus, q: Question, version = 3) => editorOf({ id: contestId, version, status }, q);
+  function renderAt(status: ContestStatus, q: Question = written()) {
+    return render(editorAt(status, q));
+  }
+  // What the page shows once the save has re-read it: the contest's next
+  // version and the question as stored, which remounts the fields.
+  const reread = (q: Question): Question => ({ ...q, answers: [...q.answers, { id: "a2", matchKind: "exact", value: "b" }] });
+  const save = () => userEvent.setup().click(screen.getByRole("button", { name: t().save }));
+  const rejudge = () => screen.queryByRole("link", { name: t().answers.rejudge });
+
+  test.each(["running", "finished"] as const)("on a %s contest only the answers are editable", (status) => {
+    renderAt(status);
+
+    for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
+    expect(screen.getByLabelText(t().shape.points)).toBeDisabled();
+    expect(screen.getByLabelText(t().shape.attempts)).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: t().shape.visible })).toBeDisabled();
+    const english = within(screen.getByRole("group", { name: "en" }));
+    expect(english.getByLabelText(t().texts.title)).toBeDisabled();
+    expect(english.getByLabelText(t().texts.body)).toBeDisabled();
+
+    for (const value of screen.getAllByLabelText(t().answers.value)) expect(value).toBeEnabled();
+    for (const match of screen.getAllByLabelText(t().answers.matchKind)) expect(match).toBeEnabled();
+    expect(screen.getByRole("button", { name: t().answers.addRow })).toBeEnabled();
+    expect(screen.getByRole("button", { name: t().save })).toBeEnabled();
+    expect(screen.getByText(t().answers.afterStart)).toBeVisible();
+  });
+
+  test("a save sends the answers through their own action, never the whole question", async () => {
+    const user = userEvent.setup();
+    renderAt("running");
+
+    const [first] = screen.getAllByLabelText(t().answers.value);
+    await user.clear(first);
+    await user.type(first, "the gardener");
+    await user.click(screen.getByRole("button", { name: t().save }));
+
+    await vi.waitFor(() => expect(saveAnswersAction).toHaveBeenCalledTimes(1));
+    expect(saveQuestionAction).not.toHaveBeenCalled();
+    const form = saveAnswersAction.mock.calls[0][1];
+    expect(form.get("contestId")).toBe(contestId);
+    expect(form.get("questionId")).toBe(questionId);
+    expect(form.get("expectedVersion")).toBe("3");
+    expect(form.getAll("answerValue")).toEqual(["the gardener", ""]);
+    expect(form.getAll("answerKind")).toEqual(["exact_ci", "exact"]);
+    // The frozen fields are disabled, so not sent.
+    expect(form.get("body.en")).toBeNull();
+    expect(form.get("kind")).toBeNull();
+  });
+
+  test("after a save offers a rejudge of this question, and not before, and still after the page is read again", async () => {
+    const view = renderAt("finished");
+    expect(rejudge()).toBeNull();
+
+    await save();
+
+    const href = `/contests/${contestId}/rejudge?question=${questionId}`;
+    expect(await screen.findByRole("link", { name: t().answers.rejudge })).toHaveAttribute("href", href);
+    view.rerender(editorAt("finished", reread(written()), 4));
+    expect(screen.getAllByLabelText(t().answers.value)).toHaveLength(3);
+    expect(screen.getByRole("link", { name: t().answers.rejudge })).toHaveAttribute("href", href);
+  });
+
+  test("warns, naming the rule, when the answer says the attempt limit no longer stops trying every option", async () => {
+    saveAnswersAction.mockResolvedValueOnce({ ok: true, choiceCapExceeded: true });
+    const view = renderAt("running", choice());
+
+    await save();
+
+    expect(await screen.findByText(t().answers.choiceCapExceeded)).toBeVisible();
+    view.rerender(editorAt("running", reread(choice()), 4));
+    expect(screen.getByText(t().answers.choiceCapExceeded)).toBeVisible();
+  });
+
+  test("says nothing of the attempt limit when the answer does not flag it", async () => {
+    renderAt("running", choice());
+
+    await save();
+
+    expect(await screen.findByRole("link", { name: t().answers.rejudge })).toBeVisible();
+    expect(screen.queryByText(t().answers.choiceCapExceeded)).toBeNull();
+  });
+
+  test("a refused save shows its sentence and offers no rejudge", async () => {
+    saveAnswersAction.mockResolvedValueOnce({ code: "no_reference_answer" });
+    renderAt("running");
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(messageForCode("no_reference_answer", dict.errors));
+    expect(rejudge()).toBeNull();
+  });
+
+  test("on an archived contest nothing is editable", () => {
+    renderAt("archived");
+
+    for (const value of screen.getAllByLabelText(t().answers.value)) expect(value).toBeDisabled();
+    for (const match of screen.getAllByLabelText(t().answers.matchKind)) expect(match).toBeDisabled();
+    expect(screen.queryByRole("button", { name: t().answers.addRow })).toBeNull();
+    expect(screen.getByRole("button", { name: t().save })).toBeDisabled();
+    expect(screen.queryByText(t().answers.afterStart)).toBeNull();
+  });
+
+  test.each(["draft", "published"] as const)(
+    "on a %s contest a save is the whole question's, and offers no rejudge",
+    async (status) => {
+      renderAt(status);
+      expect(screen.queryByText(t().answers.afterStart)).toBeNull();
+
+      await save();
+
+      expect(await screen.findByRole("status")).toHaveTextContent(t().saved);
+      expect(saveQuestionAction).toHaveBeenCalledTimes(1);
+      expect(saveAnswersAction).not.toHaveBeenCalled();
+      expect(rejudge()).toBeNull();
+    },
+  );
 });

@@ -1093,6 +1093,7 @@ const en = {
       removing: "Deleting",
       confirmRemove: "Delete this question and its answers?",
       frozen: "The contest has started. Questions can no longer be changed.",
+      frozenAnswersOpen: "The contest has started. Questions can no longer be changed, apart from their reference answers, which can still be corrected on each question's page.",
     },
     question: {
       back: "← All questions",
@@ -1157,6 +1158,9 @@ const en = {
         addRow: "Another answer",
         removeHint: "Clear an answer and save to remove it.",
         regexHint: "A regular expression must match the whole answer, as if written between ^ and $: (?i)john\\s+smith accepts \"John Smith\" but not a list that merely contains it. Spaces around the submitted answer are ignored.",
+        afterStart: "The contest has started, so only the reference answers can still change. Saving them changes no score by itself: a rejudge regrades the answers already given.",
+        rejudge: "Rejudge this question",
+        choiceCapExceeded: "With these answers the attempt limit no longer stops anybody trying the options one after another until a correct one comes up: the limit must be at most the number of options minus the number of correct options. It can no longer change, since the contest has started, so the answers are saved all the same.",
       },
     },
     people: {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { questionSchema, schemaNotesSchema, storySchema } from "./content";
+import { questionSchema, savedAnswersSchema, schemaNotesSchema, storySchema } from "./content";
 import { answerable, untranslated } from "./content-terms";
 
 const question = {
@@ -126,5 +126,25 @@ describe("schemaNotesSchema", () => {
 
   test("parses a contest with none, which has no time of writing", () => {
     expect(schemaNotesSchema.parse({ translations: {} })).toEqual({ translations: {}, updatedAt: undefined });
+  });
+});
+
+// The editor re-reads the question after a save; of the answer it keeps only the warning.
+describe("savedAnswersSchema", () => {
+  test("reads the warning that the attempt limit no longer stops anybody trying every option", () => {
+    expect(savedAnswersSchema.parse({ id: "q1", answers: [], choice_cap_exceeded: true })).toEqual({
+      choiceCapExceeded: true,
+    });
+    expect(savedAnswersSchema.parse({ choice_cap_exceeded: false })).toEqual({ choiceCapExceeded: false });
+  });
+
+  // Read after the save was written, so an answer it cannot read must not
+  // turn a stored correction into a reported failure.
+  test.each([
+    ["without it", { id: "q1" }],
+    ["not a boolean", { choice_cap_exceeded: "yes" }],
+    ["no object at all", undefined],
+  ])("reads an answer %s as no warning, never throwing", (_name, body) => {
+    expect(savedAnswersSchema.parse(body)).toEqual({ choiceCapExceeded: false });
   });
 });

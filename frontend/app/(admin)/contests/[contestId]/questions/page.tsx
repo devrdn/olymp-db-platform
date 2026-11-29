@@ -1,6 +1,6 @@
 import { Tag } from "@/components/ui/tag";
 import { questionListSchema } from "@/lib/api/content";
-import { contentEditable } from "@/lib/api/contests-terms";
+import { answersEditable, contentEditable } from "@/lib/api/contests-terms";
 import { activeDictionary } from "@/lib/i18n/server";
 
 import { loadContest, loadContestResource } from "../contest";
@@ -39,7 +39,11 @@ export default async function QuestionsPage(props: PageProps<"/contests/[contest
           <p className="max-w-body text-small text-ink-3">{t.single}</p>
         ) : null}
 
-        {!editable ? <p className="max-w-body text-small text-ink-3">{t.frozen}</p> : null}
+        {!editable ? (
+          <p className="max-w-body text-small text-ink-3">
+            {answersEditable(contest.status) ? t.frozenAnswersOpen : t.frozen}
+          </p>
+        ) : null}
       </div>
 
       <QuestionList

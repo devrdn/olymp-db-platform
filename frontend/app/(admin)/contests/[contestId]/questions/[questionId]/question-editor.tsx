@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useId, useState } from "react";
 
 import { ActionFooter, ActionForm } from "@/components/product/action-form";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -11,35 +12,41 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { type Question } from "@/lib/api/content";
 import { MATCH_KINDS, QUESTION_KINDS } from "@/lib/api/content-terms";
 import type { Contest, Scoring } from "@/lib/api/contests";
-import { atVersion, MAX_PENALTY_PCT, MAX_QUESTION_TITLE_CHARS } from "@/lib/api/contests-terms";
+import {
+  answersEditable,
+  atVersion,
+  contentEditable,
+  MAX_PENALTY_PCT,
+  MAX_QUESTION_TITLE_CHARS,
+} from "@/lib/api/contests-terms";
 import type { Dictionary } from "@/lib/i18n/dictionary";
 import { fill } from "@/lib/i18n/fill";
 import { cn } from "@/lib/utils";
 
 import { ReloadWhenChanged } from "../../reload-when-changed";
-import { saveQuestionAction } from "./actions";
+import { type QuestionState, saveAnswersAction, saveQuestionAction } from "./actions";
 
 /**
  * One question in one form with one save, so a partial failure cannot leave
  * part of it committed and a change of kind can move with its options and
  * answers. Sections follow the order of the work: what it is, what it says,
- * what counts as right.
+ * what counts as right. Once the contest has started, and until it is
+ * archived, the same form saves the answers alone and the rest reads as it
+ * does when frozen.
  */
 export function QuestionEditor({
   contest,
   question,
   languages,
-  editable,
   sequentialActive,
   scoring,
   otherVisibleQuestions,
   otherVisibleFinals,
   dict,
 }: {
-  contest: Pick<Contest, "id" | "version">;
+  contest: Pick<Contest, "id" | "version" | "status">;
   question: Question;
   languages: string[];
-  editable: boolean;
   // Whether sequential progression (docs/ARCHITECTURE.md §6.1.1) is in
   // effect, computed by the page so the rule is not restated here.
   sequentialActive: boolean;
@@ -51,23 +58,31 @@ export function QuestionEditor({
   otherVisibleFinals: number | undefined;
   dict: Dictionary;
 }) {
+  const editable = contentEditable(contest.status);
+  const answersOnly = !editable && answersEditable(contest.status);
+
   return (
     <ActionForm
-      action={saveQuestionAction}
+      action={editable ? saveQuestionAction : saveAnswersAction}
       {...atVersion(contest, JSON.stringify(question), { questionId: question.id })}
       errors={dict.errors}
       className="flex flex-col gap-12"
     >
-      <QuestionFields
-        question={question}
-        languages={languages}
-        editable={editable}
-        sequentialActive={sequentialActive}
-        scoring={scoring}
-        otherVisibleQuestions={otherVisibleQuestions}
-        otherVisibleFinals={otherVisibleFinals}
-        dict={dict}
-      />
+      {(state) => (
+        <QuestionFields
+          question={question}
+          languages={languages}
+          editable={editable}
+          answersOnly={answersOnly}
+          state={state}
+          rejudgeHref={`/contests/${contest.id}/rejudge?question=${question.id}`}
+          sequentialActive={sequentialActive}
+          scoring={scoring}
+          otherVisibleQuestions={otherVisibleQuestions}
+          otherVisibleFinals={otherVisibleFinals}
+          dict={dict}
+        />
+      )}
     </ActionForm>
   );
 }
@@ -77,12 +92,22 @@ function QuestionFields({
   question,
   languages,
   editable,
+  answersOnly,
+  state,
+  rejudgeHref,
   sequentialActive,
   scoring,
   otherVisibleQuestions,
   otherVisibleFinals,
   dict,
-}: Omit<Parameters<typeof QuestionEditor>[0], "contest">) {
+}: Omit<Parameters<typeof QuestionEditor>[0], "contest"> & {
+  editable: boolean;
+  /** Started and not archived: the answers alone are saved, by their own action. */
+  answersOnly: boolean;
+  /** How the last save went. */
+  state: QuestionState;
+  rejudgeHref: string;
+}) {
   // Option ids are edited in one section and labelled in another, so the label
   // rows must follow what is typed before a save.
   const [choiceIds, setChoiceIds] = useState<string[]>(question.choiceIds);
@@ -116,13 +141,28 @@ function QuestionFields({
         question={question}
         kind={kind}
         choiceIds={choiceIds}
-        editable={editable}
+        editable={editable || answersOnly}
+        afterStart={answersOnly}
         dict={dict}
       />
 
       <div className="border-t border-line pt-5">
-        <ActionFooter labels={dict.workspace.question} disabled={!editable}>
+        <ActionFooter labels={dict.workspace.question} disabled={!editable && !answersOnly}>
           <ReloadWhenChanged label={dict.workspace.reload} />
+          {state.choiceCapExceeded ? (
+            <p role="status" className="max-w-body text-small text-warn">
+              {dict.workspace.question.answers.choiceCapExceeded}
+            </p>
+          ) : null}
+          {/* Saved answers regrade nothing until a rejudge. */}
+          {answersOnly && state.ok ? (
+            <Link
+              href={rejudgeHref}
+              className={buttonVariants({ variant: "secondary", size: "sm", className: "self-start" })}
+            >
+              {dict.workspace.question.answers.rejudge}
+            </Link>
+          ) : null}
         </ActionFooter>
       </div>
     </>
@@ -543,12 +583,15 @@ function AnswersSection({
   kind,
   choiceIds,
   editable,
+  afterStart,
   dict,
 }: {
   question: Question;
   kind: string;
   choiceIds: string[];
   editable: boolean;
+  /** Only the answers are open, and answers already given are graded by the old ones until a rejudge. */
+  afterStart: boolean;
   dict: Dictionary;
 }) {
   const t = dict.workspace.question;
@@ -559,6 +602,7 @@ function AnswersSection({
   return (
     <>
       <Section title={t.answers.heading} help={t.answers.help} dict={dict}>
+        {afterStart ? <p className="max-w-body text-small text-ink-2">{t.answers.afterStart}</p> : null}
         <div className="flex flex-col gap-3">
           {[...rows, ...Array.from({ length: extra }, () => null)].map((answer, index) => (
             <div key={index} className="flex flex-wrap items-center gap-3">

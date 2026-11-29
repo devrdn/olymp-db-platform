@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Tag } from "@/components/ui/tag";
 import { questionListSchema, questionSchema } from "@/lib/api/content";
 import { sequentialActive } from "@/lib/api/contests";
-import { contentEditable } from "@/lib/api/contests-terms";
+import { answersEditable } from "@/lib/api/contests-terms";
 import { isId } from "@/lib/api/ids";
 import { activeDictionary } from "@/lib/i18n/server";
 import { fill } from "@/lib/i18n/fill";
@@ -44,7 +44,9 @@ export default async function QuestionPage(
   const otherVisibleFinals = otherVisible?.filter((q) => q.kind === "final").length;
 
   const t = dict.workspace.question;
-  const editable = contentEditable(contest.status);
+  // The answers stay open after the start, so the question is frozen only
+  // once nothing of it may change.
+  const frozen = !answersEditable(contest.status);
 
   return (
     <div className="flex flex-col gap-8">
@@ -63,15 +65,14 @@ export default async function QuestionPage(
             <Tag tone="mute">{dict.workspace.questions.hidden}</Tag>
           ) : null}
           {question.isBonus ? <Tag tone="good">{dict.workspace.questions.bonus}</Tag> : null}
-          {!editable ? <Tag tone="mute">{dict.workspace.facts.frozen}</Tag> : null}
+          {frozen ? <Tag tone="mute">{dict.workspace.facts.frozen}</Tag> : null}
         </div>
       </div>
 
       <QuestionEditor
-        contest={contest}
+        contest={{ id: contest.id, version: contest.version, status: contest.status }}
         question={question}
         languages={contest.languages.map((l) => l.code)}
-        editable={editable}
         sequentialActive={sequentialActive(contest)}
         scoring={contest.scoring}
         otherVisibleQuestions={otherVisible?.length}

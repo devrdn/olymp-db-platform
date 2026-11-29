@@ -64,14 +64,25 @@ export function hasEnded(status: ContestStatus): boolean {
 }
 
 /**
- * Whether the story, the questions and the answers may still change. The line
- * is the start, not publication: once running, a change would alter the task
+ * Whether the story and the questions may still change; a question's
+ * reference answers stay open longer (`answersEditable`). The line is the
+ * start, not publication: once running, a change would alter the task
  * under people answering it. The question mode, timing model and session
  * length freeze with it. Mirrored from Go so controls can be disabled up
  * front; the API refuses regardless.
  */
 export function contentEditable(status: ContestStatus): boolean {
   return status === "draft" || status === "published";
+}
+
+/**
+ * Whether a question's reference answers may still change: wider than the
+ * content line, so a missing spelling found during or after the contest can be
+ * corrected for a rejudge to apply, and closed by the archive
+ * (`Contest.AnswersEditable`).
+ */
+export function answersEditable(status: ContestStatus): boolean {
+  return status !== "archived";
 }
 
 /**

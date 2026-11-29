@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { questionFrom } from "./question-form";
+import { answersFrom, questionFrom } from "./question-form";
 
 const form = (entries: [string, string][]) => {
   const data = new FormData();
@@ -204,6 +204,31 @@ describe("questionFrom", () => {
       code: "invalid_request",
     });
     expect(questionFrom(form([["kind", "text"], ["points", "-1"]]))).toEqual({
+      ok: false,
+      code: "invalid_request",
+    });
+  });
+});
+
+// The answers-only save after the start reads the same rows the whole-question
+// save does, and nothing else of the form.
+describe("answersFrom", () => {
+  test("reads the answer rows alone, dropping a spare one", () => {
+    expect(
+      answersFrom(
+        form([
+          ...base,
+          ["answerValue", " the butler "],
+          ["answerKind", "exact_ci"],
+          ["answerValue", ""],
+          ["answerKind", "exact"],
+        ]),
+      ),
+    ).toEqual({ ok: true, answers: [{ match_kind: "exact_ci", value: "the butler" }] });
+  });
+
+  test("refuses a match it has no wording for", () => {
+    expect(answersFrom(form([["answerValue", "x"], ["answerKind", "vibes"]]))).toEqual({
       ok: false,
       code: "invalid_request",
     });

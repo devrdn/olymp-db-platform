@@ -369,8 +369,14 @@ The **Overview** tab's **Ready to publish** panel lists everything the
 publication gate still refuses, at once. Two of its refusals catch a beta
 setup in particular: `no_game` (the game is not built, still building, or
 failed) and `staff_registered` (a participant's account administers every
-contest). Content freezes at the start; the window, the network, the CSV
-download and the diagram stay editable while the contest runs.
+contest). Content freezes at the start, a question's reference answers aside:
+until the contest is archived, the question's page still opens its **What
+counts as right** block, says that saving the answers changes no score by
+itself, and after a save offers **Rejudge this question**, which regrades the
+answers already given. Where a choice question's attempt limit no longer
+stops anybody trying every option under the new answers, the save says so;
+the limit itself stays frozen. The window, the network, the CSV download and
+the diagram stay editable while the contest runs.
 
 A table builder's CSV that the server answers as busy goes on uploading by
 itself, and offers **Retry** if it stays busy; one whose table says its data

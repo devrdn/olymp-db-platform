@@ -5,7 +5,10 @@ import { contestChanged } from "./revalidation";
 
 type Request = { method: string; body?: Record<string, unknown> };
 
-type Options = {
+/** What a save's own `success` adds to its state, never the fields the state owns. */
+type Extras = object & { ok?: never; code?: never; version?: never; detail?: never };
+
+type Options<K extends Extras> = {
   /** Also revalidates the contest register, for a save that changes what it lists. */
   register?: boolean;
   /**
@@ -15,6 +18,13 @@ type Options = {
   versionIn?: "body" | "query";
   /** Keeps the API's message as `detail`, for refusals that name the part at fault. */
   detail?: boolean;
+  /**
+   * What the form's state takes of the answer's body, as `serverAction`'s
+   * `success` does, but set beside `ok` and `version` rather than replacing
+   * them; without it the body is dropped, since the page reads the saved copy
+   * again.
+   */
+  success?: (body: unknown) => K;
 };
 
 /**
@@ -26,13 +36,13 @@ type Options = {
  * the answer carries the version the API says the save stored
  * (`CONTEST_VERSION_HEADER`), as the state's `version`.
  */
-export async function saveAtVersion(
+export async function saveAtVersion<K extends Extras = Record<never, never>>(
   contestId: string,
   form: FormData,
   path: string,
   init: Request,
-  { register = false, versionIn = "body", detail = false }: Options = {},
-): Promise<ActionState & { detail?: string }> {
+  { register = false, versionIn = "body", detail = false, success }: Options<K> = {},
+): Promise<ActionState & { detail?: string } & Partial<Omit<K, keyof Extras>>> {
   const expectedVersion = versionFromForm(form.get("expectedVersion"));
   if (expectedVersion === undefined) return { code: "invalid_request" };
 
@@ -47,6 +57,9 @@ export async function saveAtVersion(
   const result = await serverOutcome(() => serverRequest(request.path, { ...request.init, onHeaders }), {
     revalidate: contestChanged(contestId, { register }),
   });
-  if (result.ok) return stored === undefined ? { ok: true } : { ok: true, version: stored };
+  if (result.ok) {
+    const extras = success ? success(result.value) : undefined;
+    return { ...extras, ok: true, ...(stored === undefined ? {} : { version: stored }) };
+  }
   return detail && result.detail !== undefined ? { code: result.code, detail: result.detail } : { code: result.code };
 }

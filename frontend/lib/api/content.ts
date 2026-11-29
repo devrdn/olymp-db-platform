@@ -102,3 +102,15 @@ export const questionSchema = z
 export type Question = z.infer<typeof questionSchema>;
 
 export const questionListSchema = z.object({ items: z.array(questionSchema) });
+
+/**
+ * What the editor keeps of an answers-only save: the warning that the attempt
+ * limit no longer stops anybody trying every option, which the frozen limit
+ * cannot be lowered to fix. The question itself is read again with the page.
+ * It is read after the answers were stored, so an answer it cannot read is no
+ * warning rather than a save reported as failed.
+ */
+export const savedAnswersSchema = z
+  .object({ choice_cap_exceeded: z.boolean() })
+  .catch({ choice_cap_exceeded: false })
+  .transform((raw) => ({ choiceCapExceeded: raw.choice_cap_exceeded }));
