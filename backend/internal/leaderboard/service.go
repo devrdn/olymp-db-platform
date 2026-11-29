@@ -136,8 +136,8 @@ type Service struct {
 
 	flight singleflight.Group
 
-	// genMu and generations stop a computation still running across a
-	// Reveal from caching its stale answer (see Reveal).
+	// genMu and generations stop a computation still running across an
+	// Invalidate from caching its stale answer.
 	genMu       sync.Mutex
 	generations map[uuid.UUID]uint64
 }
@@ -296,12 +296,8 @@ func (s *Service) computeLive(ctx context.Context, contestID uuid.UUID, now time
 // before the finish and for a contest never frozen. A second reveal returns
 // the moment already in force and records nothing.
 //
-// bumpGeneration drops both cached tables. Deleting entries alone is not
-// enough: a computation that read the frozen contest before this call could
-// still store its answer afterwards, and a new request could join its flight.
-// Public and Live put the generation in their flight key and store only if
-// their generation is still current, which closes both holes. Other changes
-// (moving the freeze) are not hooked; the short TTLs pick them up.
+// It drops both cached tables (Invalidate). Other changes (moving the
+// freeze) are not hooked; the short TTLs pick them up.
 func (s *Service) Reveal(ctx context.Context, actorID, contestID uuid.UUID) (time.Time, error) {
 	var revealedAt time.Time
 	err := s.uow.Do(ctx, func(ctx context.Context) error {
@@ -340,7 +336,7 @@ func (s *Service) Reveal(ctx context.Context, actorID, contestID uuid.UUID) (tim
 		return time.Time{}, err
 	}
 
-	s.bumpGeneration(contestID)
+	s.Invalidate(contestID)
 	return revealedAt, nil
 }
 
@@ -446,8 +442,8 @@ func (s *Service) store(id uuid.UUID, view View, expires time.Time) {
 
 // storeIfCurrent is store, only when gen is still the contest's current
 // generation. genMu is held across the check and the write, so every call is
-// ordered with bumpGeneration: either this stores first and the bump deletes
-// it, or the bump comes first and gen is already stale.
+// ordered with Invalidate: either this stores first and Invalidate deletes
+// it, or Invalidate comes first and gen is already stale.
 func (s *Service) storeIfCurrent(id uuid.UUID, gen uint64, view View, expires time.Time) {
 	s.genMu.Lock()
 	defer s.genMu.Unlock()
@@ -495,9 +491,14 @@ func (s *Service) generationOf(id uuid.UUID) uint64 {
 	return s.generations[id]
 }
 
-// bumpGeneration invalidates every cached table for a contest, holding genMu
-// across the increment and both deletes.
-func (s *Service) bumpGeneration(id uuid.UUID) {
+// Invalidate drops both of a contest's cached tables, the public and the
+// staff one, on this instance only: another serves its own until their TTLs
+// run out. Deleting the entries alone is not enough, since a computation that
+// read the contest before this call could still store its answer afterwards
+// and a new request could join its flight; Public and Live put the generation
+// in their flight key and store only if it is still current, and genMu is
+// held across the increment and both deletes.
+func (s *Service) Invalidate(id uuid.UUID) {
 	s.genMu.Lock()
 	defer s.genMu.Unlock()
 	s.generations[id]++

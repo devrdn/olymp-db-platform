@@ -699,6 +699,35 @@ func TestRevealInvalidatesTheLiveCacheTooSoStaffSeeItAtOnce(t *testing.T) {
 	}
 }
 
+// A rejudge rewrites what both tables are computed from, so neither may be
+// served from before it; another contest's tables stay cached.
+func TestInvalidateDropsBothCachedTablesOfTheContest(t *testing.T) {
+	r := newRig(t)
+	c, other := r.seed(contests.StatusRunning, nil), r.seed(contests.StatusRunning, nil)
+	read := func(id uuid.UUID) {
+		t.Helper()
+		if _, err := r.service.Public(context.Background(), id); err != nil {
+			t.Fatalf("Public() = %v", err)
+		}
+		if _, err := r.service.Live(context.Background(), id); err != nil {
+			t.Fatalf("Live() = %v", err)
+		}
+	}
+	read(c.ID)
+	read(other.ID)
+	if got := r.standings.callCount(); got != 4 {
+		t.Fatalf("setup: standings were read %d times, want 4", got)
+	}
+
+	r.service.Invalidate(c.ID)
+
+	read(c.ID)
+	read(other.ID)
+	if got := r.standings.callCount(); got != 6 {
+		t.Errorf("standings were read %d times, want 6: both of the contest's tables again, neither of the other's", got)
+	}
+}
+
 // The in-flight computation may itself return frozen; it must not cache that
 // answer for the next call.
 func TestAComputationStartedBeforeARevealDoesNotCacheItsStaleAnswerOverIt(t *testing.T) {
