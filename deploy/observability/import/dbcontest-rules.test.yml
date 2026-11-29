@@ -179,7 +179,10 @@ tests:
               description: >-
                 The dashboard's 5xx by route panel names the route, and the API log
                 the error. A 503 on the console means the Query Runner is down or full;
-                on sign-in it is sign_in_busy (every password-hashing slot taken).
+                on sign-in it is sign_in_busy (every password-hashing slot taken); on a
+                rejudge it is rejudge_busy (another rejudge grading, or answers holding
+                its participants); on an answer it is registration_busy (a rejudge or
+                another answer holding the participant's registration).
 
   # The same share of failures on a trickle of traffic is one person, not a page.
   - interval: 1m
@@ -292,6 +295,35 @@ tests:
       - series: 'http_request_duration_seconds_bucket{job="core-api", instance="api:9090", method="POST", route="/api/v1/contests/{contestID}/query", le="2.5"}'
         values: '0+60x30'
       - series: 'http_request_duration_seconds_bucket{job="core-api", instance="api:9090", method="POST", route="/api/v1/contests/{contestID}/query", le="+Inf"}'
+        values: '0+60x30'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 16m
+        exp_samples: []
+
+  # A rejudge grades for seconds by design; slow previews and applies are not
+  # the API saturated.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="core-api", instance="api:9090"}'
+        values: '1x30'
+      - series: 'up{job="queryrunner", instance="queryrunner:9101"}'
+        values: '1x30'
+      - series: 'http_requests_total{job="core-api", instance="api:9090", method="POST", route="/api/v1/contests/{contestID}/rejudge/preview", status="200"}'
+        values: '0+60x30'
+      - series: 'http_request_duration_seconds_bucket{job="core-api", instance="api:9090", method="POST", route="/api/v1/contests/{contestID}/rejudge/preview", le="1"}'
+        values: '0x30'
+      - series: 'http_request_duration_seconds_bucket{job="core-api", instance="api:9090", method="POST", route="/api/v1/contests/{contestID}/rejudge/preview", le="5"}'
+        values: '0+60x30'
+      - series: 'http_request_duration_seconds_bucket{job="core-api", instance="api:9090", method="POST", route="/api/v1/contests/{contestID}/rejudge/preview", le="+Inf"}'
+        values: '0+60x30'
+      - series: 'http_requests_total{job="core-api", instance="api:9090", method="POST", route="/api/v1/contests/{contestID}/rejudge", status="200"}'
+        values: '0+60x30'
+      - series: 'http_request_duration_seconds_bucket{job="core-api", instance="api:9090", method="POST", route="/api/v1/contests/{contestID}/rejudge", le="1"}'
+        values: '0x30'
+      - series: 'http_request_duration_seconds_bucket{job="core-api", instance="api:9090", method="POST", route="/api/v1/contests/{contestID}/rejudge", le="5"}'
+        values: '0+60x30'
+      - series: 'http_request_duration_seconds_bucket{job="core-api", instance="api:9090", method="POST", route="/api/v1/contests/{contestID}/rejudge", le="+Inf"}'
         values: '0+60x30'
     promql_expr_test:
       - expr: ALERTS{alertstate="firing"}

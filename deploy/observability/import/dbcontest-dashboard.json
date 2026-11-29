@@ -706,7 +706,7 @@
     {
       "type": "timeseries",
       "title": "Latency, slow-by-design routes left out",
-      "description": "The API itself: the console, database resets, exports, imports and game uploads are left out, as in DBContestAPISlow (p95 above 1s for ten minutes).",
+      "description": "The API itself: the console, database resets, exports, imports, game uploads and rejudges are left out, as in DBContestAPISlow (p95 above 1s for ten minutes).",
       "id": 12,
       "datasource": {
         "type": "prometheus",
@@ -724,7 +724,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(http_request_duration_seconds_bucket{job=~\"$api_job\",route!~\".*/(query|play/reset|export|export\\\\.csv|log\\\\.csv|import)|.*/game/(uploads|tables)/.*\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(http_request_duration_seconds_bucket{job=~\"$api_job\",route!~\".*/(query|play/reset|export|export\\\\.csv|log\\\\.csv|import|rejudge|rejudge/preview)|.*/game/(uploads|tables)/.*\"}[$__rate_interval])))",
           "legendFormat": "p50",
           "refId": "A",
           "range": true
@@ -734,7 +734,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job=~\"$api_job\",route!~\".*/(query|play/reset|export|export\\\\.csv|log\\\\.csv|import)|.*/game/(uploads|tables)/.*\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job=~\"$api_job\",route!~\".*/(query|play/reset|export|export\\\\.csv|log\\\\.csv|import|rejudge|rejudge/preview)|.*/game/(uploads|tables)/.*\"}[$__rate_interval])))",
           "legendFormat": "p95",
           "refId": "B",
           "range": true
@@ -744,7 +744,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{job=~\"$api_job\",route!~\".*/(query|play/reset|export|export\\\\.csv|log\\\\.csv|import)|.*/game/(uploads|tables)/.*\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{job=~\"$api_job\",route!~\".*/(query|play/reset|export|export\\\\.csv|log\\\\.csv|import|rejudge|rejudge/preview)|.*/game/(uploads|tables)/.*\"}[$__rate_interval])))",
           "legendFormat": "p99",
           "refId": "C",
           "range": true

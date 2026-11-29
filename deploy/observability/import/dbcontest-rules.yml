@@ -34,15 +34,16 @@ groups:
         expr: |
           sum(rate(http_requests_total{status=~"5.."}[5m])
             * on (job, instance) group_left () dbcontest:target{dbcontest="api"})
-      # The console, database resets, exports, imports and game uploads are
-      # slow by design (a query waits on the Query Runner, a reset copies a
-      # database), so they are left out and this measures the API itself. The
-      # dashboard's latency panel leaves out the same routes; a test holds the
-      # two patterns equal. Its le="+Inf" bucket is those routes' request rate.
+      # The console, database resets, exports, imports, game uploads and
+      # rejudges are slow by design (a query waits on the Query Runner, a reset
+      # copies a database, a rejudge grades for seconds), so they are left out
+      # and this measures the API itself. The dashboard's latency panel leaves
+      # out the same routes; a test holds the two patterns equal. Its le="+Inf"
+      # bucket is those routes' request rate.
       - record: dbcontest:api_http_request_duration_seconds_bucket:rate5m
         expr: |
           sum by (le) (
-            rate(http_request_duration_seconds_bucket{route!~".*/(query|play/reset|export|export\\.csv|log\\.csv|import)|.*/game/(uploads|tables)/.*"}[5m])
+            rate(http_request_duration_seconds_bucket{route!~".*/(query|play/reset|export|export\\.csv|log\\.csv|import|rejudge|rejudge/preview)|.*/game/(uploads|tables)/.*"}[5m])
               * on (job, instance) group_left () dbcontest:target{dbcontest="api"})
       - record: dbcontest:api_http_request_duration_seconds:p95_5m
         expr: histogram_quantile(0.95, dbcontest:api_http_request_duration_seconds_bucket:rate5m)
@@ -154,7 +155,10 @@ groups:
           description: >-
             The dashboard's 5xx by route panel names the route, and the API log
             the error. A 503 on the console means the Query Runner is down or full;
-            on sign-in it is sign_in_busy (every password-hashing slot taken).
+            on sign-in it is sign_in_busy (every password-hashing slot taken); on a
+            rejudge it is rejudge_busy (another rejudge grading, or answers holding
+            its participants); on an answer it is registration_busy (a rejudge or
+            another answer holding the participant's registration).
 
       - alert: DBContestAPISlow
         # Apart from the slow-by-design routes the API answers from its own database in milliseconds; a p95 over 1s is the API or core database saturated (the floor, 15 of those requests in 5 minutes, keeps a handful from deciding).
