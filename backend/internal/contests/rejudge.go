@@ -253,7 +253,7 @@ func (s *Service) PreviewRejudge(ctx context.Context, cmd RejudgeCommand) (Rejud
 		if err != nil {
 			return err
 		}
-		r, err := s.planRejudge(ctx, c, cmd.Scope, false, verdicts{}, rejudgeGradingTime)
+		r, err := s.planRejudge(ctx, c, cmd.Scope, false, verdicts{}, lists{}, rejudgeGradingTime)
 		plan = r.plan
 		return err
 	})
@@ -273,9 +273,10 @@ func (s *Service) PreviewRejudge(ctx context.Context, cmd RejudgeCommand) (Rejud
 // an unconfirmed loss) is refused here, before anybody waits. Then in the
 // transaction, holding the contest's row and, from before it reads, the
 // registrations RejudgeStore.LockRegistrations locks, whose contract says
-// which answers that keeps out. The answers the first pass graded are not graded again
-// there, only those that arrived since: grading is the one step whose cost
-// the stored answers set, and it stays out of the time the locks are held.
+// which answers that keeps out. The answers the first pass graded are not
+// graded again there, only those that arrived since, by the answer lists the
+// first pass compiled: grading is the one step whose cost the stored answers
+// set, and it stays out of the time the locks are held.
 // The first pass's verdicts stand because the reference answers are those of
 // one contest version, which the second pass finds unchanged or refuses.
 //
@@ -286,7 +287,7 @@ func (s *Service) ApplyRejudge(ctx context.Context, cmd RejudgeCommand) (Rejudge
 	if err := cmd.Scope.checkLists(); err != nil {
 		return RejudgePlan{}, err
 	}
-	graded := verdicts{}
+	graded, compiled := verdicts{}, lists{}
 	var gradedAt int64
 	err := s.rejudge.Snapshot(ctx, func(ctx context.Context) error {
 		c, err := s.contests.ByID(ctx, cmd.Scope.ContestID)
@@ -294,7 +295,7 @@ func (s *Service) ApplyRejudge(ctx context.Context, cmd RejudgeCommand) (Rejudge
 			return err
 		}
 		gradedAt = c.Version
-		_, err = s.confirmedPlan(ctx, c, cmd, false, graded, rejudgeGradingTime)
+		_, err = s.confirmedPlan(ctx, c, cmd, false, graded, compiled, rejudgeGradingTime)
 		return err
 	})
 	if err != nil {
@@ -314,7 +315,7 @@ func (s *Service) ApplyRejudge(ctx context.Context, cmd RejudgeCommand) (Rejudge
 			return fmt.Errorf("%w: it was at version %d when its answers were graded and is now at %d",
 				ErrContestChanged, gradedAt, c.Version)
 		}
-		r, err := s.confirmedPlan(ctx, c, cmd, true, graded, rejudgeLockedGradingTime)
+		r, err := s.confirmedPlan(ctx, c, cmd, true, graded, compiled, rejudgeLockedGradingTime)
 		if err != nil {
 			return err
 		}
@@ -342,11 +343,11 @@ func (s *Service) ApplyRejudge(ctx context.Context, cmd RejudgeCommand) (Rejudge
 // saw, with the digest they sent, its losses accepted. The other arguments
 // are planRejudge's.
 func (s *Service) confirmedPlan(ctx context.Context, c Contest, cmd RejudgeCommand, hold bool,
-	graded verdicts, within time.Duration) (regrade, error) {
+	graded verdicts, compiled lists, within time.Duration) (regrade, error) {
 	if err := Expect(cmd.ExpectedVersion).check(c); err != nil {
 		return regrade{}, err
 	}
-	r, err := s.planRejudge(ctx, c, cmd.Scope, hold, graded, within)
+	r, err := s.planRejudge(ctx, c, cmd.Scope, hold, graded, compiled, within)
 	if err != nil {
 		return regrade{}, err
 	}
@@ -376,6 +377,10 @@ func (scope RejudgeScope) checkLists() error {
 // satisfies its question's reference answers. It holds no value.
 type verdicts map[uuid.UUID]bool
 
+// lists are the reference answers each question was graded by so far,
+// compiled, by the question's identifier.
+type lists map[uuid.UUID]*compiledAnswers
+
 // regrade is a rejudge worked out: the plan, and what applying it writes.
 type regrade struct {
 	plan RejudgePlan
@@ -398,8 +403,11 @@ type regrade struct {
 // with hold it locks the registrations it reads, inside the caller's
 // transaction. A submission graded holds a verdict it takes instead of
 // grading again; the others it grades, for no longer than within, and adds.
+// It grades a question by its list in compiled when that is the answers it
+// reads, and adds the list it compiled otherwise, so a pass after another
+// compiles nothing for answers that did not change.
 func (s *Service) planRejudge(ctx context.Context, c Contest, asked RejudgeScope, hold bool,
-	graded verdicts, within time.Duration) (regrade, error) {
+	graded verdicts, compiled lists, within time.Duration) (regrade, error) {
 	if !c.Rejudgeable() {
 		return regrade{}, fmt.Errorf("%w: it is %s", ErrRejudgeNotAvailable, c.Status)
 	}
@@ -441,7 +449,7 @@ func (s *Service) planRejudge(ctx context.Context, c Contest, asked RejudgeScope
 	// The submissions arrive pair after pair, so one pair's attempts are all
 	// that is held besides the verdicts and what changes.
 	var pair []RegradeInput
-	graders := map[uuid.UUID]func(value string) bool{}
+	graders := lists{}
 	deadline := s.now().Add(within)
 	decide := func() error {
 		if len(pair) == 0 {
@@ -465,10 +473,10 @@ func (s *Service) planRejudge(ctx context.Context, c Contest, asked RejudgeScope
 			}
 			grader, ok := graders[q.ID]
 			if !ok {
-				grader = s.grader(ctx, q)
-				graders[q.ID] = grader
+				grader = s.grader(ctx, q, compiled[q.ID])
+				graders[q.ID], compiled[q.ID] = grader, grader
 			}
-			graded[attempt.SubmissionID] = grader(attempt.Value)
+			graded[attempt.SubmissionID] = grader.test(attempt.Value)
 			return graded[attempt.SubmissionID], nil
 		}
 		decided, err := regradePair(pair, accepts, awardablePoints(q, c), penaltyAmount(q, c))

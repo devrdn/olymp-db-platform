@@ -912,6 +912,36 @@ func TestApplyRejudgeGradesUnderItsLocksOnlyTheAnswersThatArrivedSince(t *testin
 	})
 }
 
+// Under its locks the apply grades by the lists its first pass compiled, as
+// Submit does under its own: a list too heavy for the cache to keep would
+// otherwise be compiled again while every registration of the scope waits.
+func TestApplyRejudgeCompilesNothingUnderItsLocksWhenTheAnswersAreUnchanged(t *testing.T) {
+	r := newRejudgeRig(t)
+	q := r.question(contests.Question{Points: 10}, "a")
+	// Stored, not saved: past the instruction bound, so that ten answers weigh
+	// more than half the cache.
+	var heavy []contests.Answer
+	for range 10 {
+		heavy = append(heavy, contests.Answer{MatchKind: contests.MatchRegex,
+			Value: `\p{Assigned}{1000}|` + uuid.NewString()})
+	}
+	if err := r.f.Questions.ReplaceAnswers(t.Context(), q.ID, heavy); err != nil {
+		t.Fatalf("ReplaceAnswers() = %v", err)
+	}
+	ann := r.participant("ann")
+	r.wrongAnswer(ann, q, "x")
+	plan := r.preview(r.everything())
+	r.f.Rejudge.OnLock = func() { r.wrongAnswer(ann, q, "y") }
+
+	before := contests.AnswerListsCompiled()
+	if _, err := r.apply(r.everything(), plan, false); err != nil {
+		t.Fatalf("ApplyRejudge() = %v", err)
+	}
+	if got := contests.AnswerListsCompiled() - before; got != 1 {
+		t.Errorf("the apply compiled %d answer lists, want 1, before its locks", got)
+	}
+}
+
 // An answer that lands after the apply graded and before it holds its locks
 // is graded under them, and a plan it changes is refused there.
 func TestApplyRejudgeRefusesAPlanThatChangedWhileItWaitedForItsLocks(t *testing.T) {

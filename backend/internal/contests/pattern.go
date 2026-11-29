@@ -21,11 +21,11 @@ import (
 const maxAnswerPatternInsts = 100
 
 // maxAnswerPatternCompile bounds what compiling a regex reference answer
-// costs, which every answer to its question pays for every pattern of the
-// list, under its registration's lock. A pattern within the instruction bound
-// is refused when answerPatternCompileRuns compiles in a row each take
-// longer, so one stalled goroutine refuses nothing, or at once when one takes
-// longer than hopelessAnswerPatternCompile.
+// costs, which whoever first grades by its question's answers in a process
+// pays for every pattern of the list (answerTests). A pattern within the
+// instruction bound is refused when answerPatternCompileRuns compiles in a
+// row each take longer, so one stalled goroutine refuses nothing, or at once
+// when one takes longer than hopelessAnswerPatternCompile.
 //
 // Time is the measure because nothing in the compiled program follows the
 // cost. It is the parser's: a case-folded range is walked rune by rune and

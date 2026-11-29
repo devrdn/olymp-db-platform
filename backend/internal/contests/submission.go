@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -186,6 +185,11 @@ func (s *Service) Submit(ctx context.Context, cmd SubmitCommand) (SubmitOutcome,
 		return SubmitOutcome{}, ErrNotAChoice
 	}
 
+	// Compiled here, outside the transaction, and handed to submitOnce: under
+	// the registration's lock nothing is compiled unless the question read
+	// again holds other answers.
+	compiled := q.compiled(nil)
+
 	participant, err := s.recordStart(ctx, cmd.Contest, cmd.Participant, cmd.Address)
 	if err != nil {
 		return SubmitOutcome{}, err
@@ -201,7 +205,7 @@ func (s *Service) Submit(ctx context.Context, cmd SubmitCommand) (SubmitOutcome,
 	}
 	writeDeadline := s.gate.closesAt(deadline)
 
-	result, q, err := s.submitOnce(ctx, cmd, participant.ID, writeDeadline)
+	result, q, err := s.submitOnce(ctx, cmd, participant.ID, writeDeadline, compiled)
 	if err != nil {
 		return SubmitOutcome{}, err
 	}
@@ -306,6 +310,8 @@ func bonusCredit(q Question, c Contest) int {
 // submitOnce grades and writes one attempt in one transaction: it locks the
 // registration, reads the question again, grades by the answers that read
 // holds, inserts the row and, for an answer that scores, recounts the total.
+// compiled is what Submit compiled before the transaction, graded by when
+// those answers are unchanged.
 // Insert's single statement does the deadline check, attempt number and
 // penalty (§8, §6.1.1). It returns the question as read under the lock, for
 // the outcome's attempt limits.
@@ -316,7 +322,9 @@ func bonusCredit(q Question, c Contest) int {
 // answers. A registration's first answer in scope is not waited for: it keeps
 // the grade of the answers read here, which are the new ones unless they were
 // edited after this read and the rejudge locked before this commit.
-func (s *Service) submitOnce(ctx context.Context, cmd SubmitCommand, registrationID uuid.UUID, deadline time.Time) (Submission, Question, error) {
+func (s *Service) submitOnce(
+	ctx context.Context, cmd SubmitCommand, registrationID uuid.UUID, deadline time.Time, compiled *compiledAnswers,
+) (Submission, Question, error) {
 	var (
 		result Submission
 		q      Question
@@ -329,7 +337,7 @@ func (s *Service) submitOnce(ctx context.Context, cmd SubmitCommand, registratio
 		if q, err = s.questionOf(ctx, cmd.Contest.ID, cmd.QuestionID); err != nil {
 			return err
 		}
-		correct := s.grader(ctx, q)(cmd.Value)
+		correct := s.grader(ctx, q, compiled).test(cmd.Value)
 		points := awardablePoints(q, cmd.Contest)
 		result, err = s.submissions.Insert(ctx, SubmissionRequest{
 			RegistrationID:    registrationID,
@@ -354,79 +362,36 @@ func (s *Service) submitOnce(ctx context.Context, cmd SubmitCommand, registratio
 	return result, q, err
 }
 
-// answerMatcher is one reference answer as a test of a value, by its
-// match_kind (§6), with its pattern compiled once.
-//
-// A pattern is anchored to the whole answer (compileAnswerPattern), so it is
-// matched against the value with only the ends trimmed; otherwise a stray
-// space or pasted newline would decide right and wrong. Go's regexp is RE2,
-// linear in the value, which maxAnswerRunes bounds, but by a factor the
-// pattern sets, which maxAnswerPatternInsts bounds when a pattern is saved:
-// one stored before that bound can cost milliseconds a value. One answer
-// being submitted pays that once, under its rate limit; a rejudge, which
-// matches every stored answer, bounds its grading by time.
-func answerMatcher(a Answer) (func(value string) bool, error) {
-	switch a.MatchKind {
-	case MatchExact:
-		return func(value string) bool { return value == a.Value }, nil
-	case MatchExactCI:
-		return func(value string) bool { return strings.EqualFold(value, a.Value) }, nil
-	case MatchRegex:
-		re, _, err := compileAnswerPattern(a.Value, 0)
-		if err != nil {
-			return nil, err
-		}
-		return func(value string) bool { return re.MatchString(strings.TrimSpace(value)) }, nil
-	default:
-		// Answer.Validate refuses any other kind; treating an unknown one as
-		// a match would score a row nobody validated.
-		return func(string) bool { return false }, nil
-	}
-}
-
-// grader is q's reference answers as one test of a value: whether it matches
-// any of them; several rows per question cover spelling variants. An answer
+// grader is q's reference answers compiled as one test of a value, its test:
+// whether it matches any of them; several rows per question cover spelling
+// variants. An answer
 // graded when it is made and a stored one a rejudge regrades both go through
-// it. The patterns are compiled here, once for as many values as the caller
-// has, and a caller keeps the grader no longer than one operation: the
-// reference answers can change between two operations. An answer pays the
-// compile each time, which maxAnswerPatternCompile bounds for each pattern
-// saved since that bound.
+// it, by patterns compiled once per answer list (answerTests); held is as
+// Question.compiled takes it. A caller keeps the grader no longer than one
+// operation: the reference answers can change between two operations.
 //
 // A pattern that fails to compile (Validate already rejects these) counts as
 // no match rather than a 500 for everyone reaching the question. It is logged
 // by identifier only, never the pattern, so a reference answer never reaches
 // a log.
-func (s *Service) grader(ctx context.Context, q Question) func(value string) bool {
-	return q.answerTest(func(a Answer) {
-		if s.log != nil {
+func (s *Service) grader(ctx context.Context, q Question, held *compiledAnswers) *compiledAnswers {
+	compiled := q.compiled(held)
+	if s.log != nil {
+		for _, i := range compiled.broken {
 			s.log.ErrorContext(ctx, "a reference answer's pattern does not compile",
-				"question_id", q.ID, "answer_id", a.ID)
+				"question_id", q.ID, "answer_id", q.Answers[i].ID)
 		}
-	})
+	}
+	return compiled
 }
 
-// answerTest is q's reference answers as one test of a value, each answer's
-// matcher built once for every value tested. broken, when not nil, is told of
-// an answer whose pattern does not compile, which then matches nothing.
-func (q Question) answerTest(broken func(Answer)) func(value string) bool {
-	matchers := make([]func(string) bool, 0, len(q.Answers))
-	for _, a := range q.Answers {
-		matches, err := answerMatcher(a)
-		if err != nil {
-			if broken != nil {
-				broken(a)
-			}
-			continue
-		}
-		matchers = append(matchers, matches)
+// compiled is q's reference answers compiled, an answer whose pattern does
+// not compile matching nothing: held, when it is these very answers compiled,
+// and otherwise the process's cache's (answerTests). A caller that holds none
+// passes nil.
+func (q Question) compiled(held *compiledAnswers) *compiledAnswers {
+	if held != nil && held.key == answersKey(q.Answers) {
+		return held
 	}
-	return func(value string) bool {
-		for _, matches := range matchers {
-			if matches(value) {
-				return true
-			}
-		}
-		return false
-	}
+	return answerTests.get(q.Answers)
 }

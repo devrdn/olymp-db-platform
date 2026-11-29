@@ -2929,11 +2929,22 @@ cheapest refused, case-folded ranges over tens of thousands of characters such
 as `(?i)[a-\x{ffff}]`, in 2.9 ms. It depends on the load too, only towards
 refusing: a save refused on a saturated machine passes when sent again, and a
 pattern that compiles close to the limit can refuse a later save of its
-question, since every save times the whole list. Every answer pays that compile
-for each pattern of its question, under its registration's lock. Sixteen
-characters, `(a{0,30}){0,30}b`, compile to nearly two thousand instructions and
-take 4.3 ms per answer. At the bound the costliest patterns found,
-`\p{Cn}*\p{Cn}{94}` and classes mixing categories, took 1.75 ms on a
+question, since every save times the whole list. The compile is also paid once:
+an answer list is compiled once per process, by whoever grades by it first. An
+answer does so before it locks its registration and grades under the lock by
+the list it compiled, so nothing is compiled there unless the answers were
+corrected in between; answers arriving together wait for one compile. The lists
+are kept in a cache keyed by the answers' content (so a corrected list is
+simply another entry) and bounded to 1024 lists and 256 MiB of estimated heap,
+the least recently used dropped first; a list estimated at more than half of
+that is compiled for each call instead of being kept. The costliest list the
+bounds accept, fifty patterns each close to the limit, took 0.09 s for the
+first answer, outside every lock, and the answers after it found the list in 2
+µs; saving it took 0.09 to 0.13 s, and at most three compiles a pattern, about
+0.3 s. The costliest refusal is one compile of the slowest pattern, 1.6 s.
+Sixteen characters, `(a{0,30}){0,30}b`, compile to nearly two thousand
+instructions and take 4.3 ms per answer. At the bound the costliest patterns
+found, `\p{Cn}*\p{Cn}{94}` and classes mixing categories, took 1.75 ms on a
 1000-character answer of four-byte characters, where Go's matcher leaves its
 backtracker for the slower automaton; on ASCII the worst was 0.6 ms. The
 program is counted from the parse before it is built, a capture, an empty group

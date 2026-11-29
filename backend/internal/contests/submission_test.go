@@ -1586,3 +1586,115 @@ func TestSubmitGradesWrongWhenTheAnswersChangedAwayFromIt(t *testing.T) {
 		t.Fatalf("outcome = %+v, want a wrong answer by the replaced list", got)
 	}
 }
+
+// A question's patterns are compiled once per answer list in the process, not
+// on every answer: a second answer to the question compiles nothing, and a
+// corrected list is compiled anew. The pattern names case-folded classes in
+// lower case, whose compile is the costly kind.
+func TestSubmitCompilesAQuestionsPatternsOncePerAnswerList(t *testing.T) {
+	f := conteststest.NewFixture()
+	c := runningFixedContest(f)
+	ann := f.Registrations.Put(contests.Participant{ContestID: c.ID, Status: contests.RegistrationActive})
+	bob := f.Registrations.Put(contests.Participant{ContestID: c.ID, Status: contests.RegistrationActive})
+	costly := strings.Repeat(`(?i)[\p{ll}\p{lu}]`, 20) + uuid.NewString()
+	q := f.Questions.Put(contests.Question{
+		ContestID: c.ID, Kind: contests.KindText, Points: 5, IsVisible: true,
+		Answers: []contests.Answer{{MatchKind: contests.MatchRegex, Value: costly}},
+	})
+	submit := func(p contests.Participant) {
+		t.Helper()
+		if _, err := f.Service.Submit(t.Context(), contests.SubmitCommand{
+			Participant: p, Contest: c, QuestionID: q.ID, Value: "a wrong answer",
+		}); err != nil {
+			t.Fatalf("Submit() = %v", err)
+		}
+	}
+
+	before := contests.AnswerListsCompiled()
+	submit(ann)
+	submit(bob)
+	if got := contests.AnswerListsCompiled() - before; got != 1 {
+		t.Fatalf("two answers compiled %d answer lists, want 1", got)
+	}
+
+	if err := f.Questions.ReplaceAnswers(t.Context(), q.ID,
+		[]contests.Answer{{MatchKind: contests.MatchRegex, Value: "the butler " + uuid.NewString()}}); err != nil {
+		t.Fatalf("ReplaceAnswers() = %v", err)
+	}
+	before = contests.AnswerListsCompiled()
+	submit(ann)
+	if got := contests.AnswerListsCompiled() - before; got != 1 {
+		t.Errorf("an answer after the correction compiled %d answer lists, want the corrected one", got)
+	}
+}
+
+// The compile is paid before the registration is locked: under the lock, the
+// question read again finds its list compiled. A transaction and a row lock
+// held for a compile would be held by every first answerer at once.
+func TestSubmitCompilesAQuestionsPatternsBeforeItLocksTheRegistration(t *testing.T) {
+	f := conteststest.NewFixture()
+	c := runningFixedContest(f)
+	ann := f.Registrations.Put(contests.Participant{ContestID: c.ID, Status: contests.RegistrationActive})
+	q := f.Questions.Put(contests.Question{
+		ContestID: c.ID, Kind: contests.KindText, Points: 5, IsVisible: true,
+		Answers: []contests.Answer{{MatchKind: contests.MatchRegex, Value: "(the )?butler " + uuid.NewString()}},
+	})
+	before := contests.AnswerListsCompiled()
+	compiledAtLock := int64(-1)
+	f.Registrations.OnLock = func(uuid.UUID) { compiledAtLock = contests.AnswerListsCompiled() - before }
+
+	if _, err := f.Service.Submit(t.Context(), contests.SubmitCommand{
+		Participant: ann, Contest: c, QuestionID: q.ID, Value: "a wrong answer",
+	}); err != nil {
+		t.Fatalf("Submit() = %v", err)
+	}
+
+	if compiledAtLock != 1 {
+		t.Errorf("%d answer lists were compiled when the registration was locked, want 1", compiledAtLock)
+	}
+	if got := contests.AnswerListsCompiled() - before; got != 1 {
+		t.Errorf("the answer compiled %d answer lists, want 1, none under the lock", got)
+	}
+}
+
+// A list too heavy for the cache to keep is compiled for each call, and the
+// call under the lock must not be one: Submit grades there by the list it
+// compiled before the lock, as long as the answers read again are the same.
+func TestSubmitDoesNotCompileUnderTheLockAListTheCacheDoesNotKeep(t *testing.T) {
+	f := conteststest.NewFixture()
+	c := runningFixedContest(f)
+	ann := f.Registrations.Put(contests.Participant{ContestID: c.ID, Status: contests.RegistrationActive})
+	// Stored, not saved: past the instruction bound, so that ten answers weigh
+	// more than half the cache.
+	var heavy []contests.Answer
+	for range 10 {
+		heavy = append(heavy, contests.Answer{MatchKind: contests.MatchRegex,
+			Value: `\p{Assigned}{1000}|` + uuid.NewString()})
+	}
+	q := f.Questions.Put(contests.Question{
+		ContestID: c.ID, Kind: contests.KindText, Points: 5, IsVisible: true, Answers: heavy,
+	})
+	submit := func() int64 {
+		t.Helper()
+		before := contests.AnswerListsCompiled()
+		if _, err := f.Service.Submit(t.Context(), contests.SubmitCommand{
+			Participant: ann, Contest: c, QuestionID: q.ID, Value: "a wrong answer",
+		}); err != nil {
+			t.Fatalf("Submit() = %v", err)
+		}
+		return contests.AnswerListsCompiled() - before
+	}
+	compiledAtLock := int64(-1)
+	before := contests.AnswerListsCompiled()
+	f.Registrations.OnLock = func(uuid.UUID) { compiledAtLock = contests.AnswerListsCompiled() - before }
+
+	total := submit()
+
+	if compiledAtLock != 1 || total != 1 {
+		t.Errorf("compiled %d lists before the lock and %d in all, want 1 and 1", compiledAtLock, total)
+	}
+	f.Registrations.OnLock = nil
+	if again := submit(); again != 1 {
+		t.Fatalf("the next answer compiled %d lists, want 1: the list is meant not to be kept", again)
+	}
+}

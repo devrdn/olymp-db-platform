@@ -196,7 +196,7 @@ func (q Question) HasChoice(id string) bool {
 // CorrectChoices counts the options that grade as correct, each at most once,
 // using the same test Submit grades with.
 func (q Question) CorrectChoices() int {
-	matches := q.answerTest(nil)
+	matches := q.compiled(nil).test
 	n := 0
 	for _, id := range q.ChoiceIDs {
 		if matches(id) {
