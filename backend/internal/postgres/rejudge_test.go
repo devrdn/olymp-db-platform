@@ -12,6 +12,7 @@ import (
 	"github.com/devrdn/olymp-db-platform/backend/internal/audit"
 	"github.com/devrdn/olymp-db-platform/backend/internal/contests"
 	"github.com/devrdn/olymp-db-platform/backend/internal/contests/conteststest"
+	"github.com/devrdn/olymp-db-platform/backend/internal/leaderboard"
 	"github.com/devrdn/olymp-db-platform/backend/internal/platform/storage"
 	"github.com/google/uuid"
 )
@@ -191,6 +192,106 @@ func TestARejudgeThroughTheServiceRewritesTheAnswersAndWhatFollowsFromThem(t *te
 		}
 		if entries != 2 || withAnAnswer != 0 {
 			t.Errorf("the trail holds %d rejudge entries, %d with a value key, want the 2 applies and none", entries, withAnAnswer)
+		}
+	})
+}
+
+// Review focus 5: a frozen table is cut off at the freeze on submitted_at,
+// which a rejudge never moves, so it shows the answers given before the
+// freeze graded by the corrected list, and none given after; the staff table
+// shows everything regraded.
+func TestAFrozenTableRanksTheAnswersBeforeTheFreezeByTheRejudgesGrading(t *testing.T) {
+	withTx(t, func(ctx context.Context) {
+		organiser := makeUser(t, ctx, "frozen-organiser")
+		contest := makeContest(t, ctx, organiser.ID)
+		exec(t, ctx, `UPDATE contests SET status = 'finished', starts_at = $2, ends_at = $3,
+			leaderboard_freeze_min = 30 WHERE id = $1`, contest, boardAt(0), boardAt(120))
+		questions := NewQuestions(testPool)
+		q, err := questions.Create(ctx, contests.Question{ContestID: contest, Kind: contests.KindText, Points: 10, IsVisible: true})
+		if err != nil {
+			t.Fatalf("Create() = %v", err)
+		}
+		if err := questions.ReplaceAnswers(ctx, q.ID, []contests.Answer{{MatchKind: contests.MatchExact, Value: "a"}}); err != nil {
+			t.Fatalf("ReplaceAnswers() = %v", err)
+		}
+		registrations := map[string]uuid.UUID{}
+		answer := func(login, value string, minute int) {
+			t.Helper()
+			id := makeRegistration(t, ctx, contest, makeUser(t, ctx, login).ID)
+			exec(t, ctx, `UPDATE registrations SET created_at = $2 WHERE id = $1`, id, boardAt(0))
+			correct, points := value == "a", 0
+			if correct {
+				points = q.Points
+			}
+			exec(t, ctx, `
+				INSERT INTO submissions (registration_id, question_id, attempt_no, value, is_correct, points_awarded, submitted_at)
+				VALUES ($1, $2, 1, $3, $4, $5, $6)`, id, q.ID, value, correct, points, boardAt(minute))
+			registrations[login] = id
+		}
+		answer("frozen-ann", "b", 10)
+		answer("frozen-bob", "a", 20)
+		answer("frozen-cat", "b", 100) // after the freeze, at minute 90
+		ids := []uuid.UUID{registrations["frozen-ann"], registrations["frozen-bob"], registrations["frozen-cat"]}
+		if err := NewRegistrations(testPool).RefreshScores(ctx, ids); err != nil {
+			t.Fatalf("RefreshScores() = %v", err)
+		}
+
+		if err := questions.ReplaceAnswers(ctx, q.ID, []contests.Answer{{MatchKind: contests.MatchExact, Value: "b"}}); err != nil {
+			t.Fatalf("ReplaceAnswers() = %v", err)
+		}
+		service := rejudgeService()
+		all := contests.RejudgeScope{ContestID: contest, AllRegistrations: true, AllQuestions: true}
+		plan, err := service.PreviewRejudge(ctx, contests.RejudgeCommand{ActorID: organiser.ID, Scope: all})
+		if err != nil {
+			t.Fatalf("PreviewRejudge() = %v", err)
+		}
+		if _, err := service.ApplyRejudge(ctx, contests.RejudgeCommand{
+			ActorID: organiser.ID, Scope: all, ExpectedVersion: &plan.ContestVersion, PlanDigest: plan.Digest, ConfirmLosses: true,
+		}); err != nil {
+			t.Fatalf("ApplyRejudge() = %v", err)
+		}
+
+		board := leaderboard.NewService(leaderboard.Config{
+			Contests:     NewContests(testPool),
+			Participants: NewRegistrations(testPool),
+			Standings:    NewLeaderboard(testPool),
+			Audit:        audit.New(NewAuditSink(testPool)),
+			UnitOfWork:   storage.NewUnitOfWork(testPool),
+			Now:          func() time.Time { return boardAt(180) },
+		})
+		points := func(rows []leaderboard.Row) map[string]int {
+			out := map[string]int{}
+			for _, row := range rows {
+				out[row.Login] = row.Points
+			}
+			return out
+		}
+		places := func(rows []leaderboard.Row) map[string]int {
+			out := map[string]int{}
+			for _, row := range rows {
+				out[row.Login] = row.Place
+			}
+			return out
+		}
+		public, err := board.Public(ctx, contest)
+		if err != nil {
+			t.Fatalf("Public() = %v", err)
+		}
+		if public.State != leaderboard.StateFrozen {
+			t.Fatalf("state = %s, want frozen", public.State)
+		}
+		if got := points(public.Rows); got["frozen-ann"] != 10 || got["frozen-bob"] != 0 || got["frozen-cat"] != 0 {
+			t.Errorf("frozen points = %v, want ann's answer before the freeze worth 10 now, bob's nothing, cat's not shown", got)
+		}
+		if got := places(public.Rows); got["frozen-ann"] != 1 || got["frozen-bob"] != 2 || got["frozen-cat"] != 0 {
+			t.Errorf("frozen places = %v, want ann first, bob second, cat unplaced: her answer came after the freeze", got)
+		}
+		live, err := board.Live(ctx, contest)
+		if err != nil {
+			t.Fatalf("Live() = %v", err)
+		}
+		if got := points(live.Rows); got["frozen-ann"] != 10 || got["frozen-bob"] != 0 || got["frozen-cat"] != 10 {
+			t.Errorf("staff points = %v, want ann's and cat's answers worth 10, bob's nothing", got)
 		}
 	})
 }

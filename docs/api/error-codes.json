@@ -759,7 +759,7 @@
     },
     {
       "code": "rejudge_busy",
-      "meaning": "The rejudge, or its preview, could not be carried out just now: it waited for its participants' registrations longer than it may because answers to them were being written, or the database ended one of its statements, by the statement timeout or to break a deadlock. Nothing was regraded; running it again a moment later is the right response, and `Retry-After` says how soon."
+      "meaning": "The rejudge, or its preview, could not be carried out just now: another rejudge of the contest was grading, or as many rejudges as this instance grades at once; or it waited for its participants' registrations longer than it may because answers to them were being written; or the database ended one of its statements, by the statement timeout or to break a deadlock. Nothing was regraded; running it again a moment later is the right response, and `Retry-After` says how soon."
     },
     {
       "code": "rejudge_losses_unconfirmed",
@@ -771,11 +771,15 @@
     },
     {
       "code": "rejudge_plan_changed",
-      "meaning": "What the rejudge would change is no longer what its preview showed: an answer arrived, or the contest or its reference answers were saved, in between. Nothing was regraded; the response carries the preview as it is now, to confirm instead."
+      "meaning": "What the rejudge would change is no longer what its preview showed: an answer arrived, or the contest or its reference answers were saved, in between. Nothing was regraded; the response carries the preview as it is now under `preview`, in the shape a preview answers, to confirm instead."
     },
     {
       "code": "rejudge_scope_too_large",
       "meaning": "The rejudge covers more than one rejudge may: more participants or questions named than a list holds, more stored answers to read, more of them to rewrite while their participants wait, or answers that take longer to grade than it is given. Nothing was regraded; rejudge fewer questions or participants at a time."
+    },
+    {
+      "code": "rejudge_too_often",
+      "meaning": "This account, or the contest's staff together, previewed or applied more rejudges this minute than the installation allows, refused ones included: each grades every stored answer in its scope. Nothing was regraded; wait `Retry-After` seconds and try again."
     },
     {
       "code": "reset_link_invalid",

@@ -2904,7 +2904,7 @@ const en = {
     registration_busy:
       "Your answer could not be recorded just now. Try again in a moment.",
     rejudge_busy:
-      "The rejudge could not be carried out just now, most likely because participants are answering. Try it again in a moment.",
+      "The rejudge could not be carried out just now, because another rejudge is running or participants are answering. Try it again in a moment.",
     rejudge_scope_too_large:
       "This rejudge covers too much at once. One rejudge can name up to {rejudgeMaxRegistrations} participants and {rejudgeMaxQuestions} questions, read up to {rejudgeMaxSubmissions} answers and change up to {rejudgeMaxChanges} of them. Rejudge fewer questions or participants at a time.",
     rejudge_losses_unconfirmed:
@@ -2913,6 +2913,8 @@ const en = {
       "A contest can be rejudged only while it is running or after it has finished.",
     rejudge_plan_changed:
       "What this rejudge would change is no longer what the preview showed: an answer arrived, or the contest was saved. Nothing was changed. See what it would change now before you apply again.",
+    rejudge_too_often:
+      "Rejudges of this contest are being previewed or applied too often. Wait a minute and try again.",
     question_not_open:
       "This contest answers questions in order. Answer the earlier one first.",
     too_many_connections:

@@ -51,19 +51,29 @@ var answerSaves = httpx.PerKey("answer_save:user", 60, time.Minute, codeAnswersS
 type ContestsHandler struct {
 	service *contests.Service
 	budgets budgets
-	mw      *auth.Middleware
-	log     *slog.Logger
+	// tables are the cached standings a rejudge's apply drops.
+	tables TableCache
+	// rejudging and rejudges bound the rejudges grading at once: one per
+	// contest, and RejudgesAtOnce on this instance.
+	rejudging *SlotPerKey
+	rejudges  *Slots
+	mw        *auth.Middleware
+	log       *slog.Logger
 	// defaultLocale answers when neither the request nor the contest decides
 	// the language.
 	defaultLocale string
 }
 
-// NewContestsHandler assembles the contest endpoints.
-func NewContestsHandler(service *contests.Service, limiter httpx.Counter, mw *auth.Middleware, log *slog.Logger, defaultLocale string) *ContestsHandler {
+// NewContestsHandler assembles the contest endpoints; tables is the cache of
+// standings a rejudge's apply drops.
+func NewContestsHandler(service *contests.Service, limiter httpx.Counter, mw *auth.Middleware, log *slog.Logger,
+	defaultLocale string, tables TableCache) *ContestsHandler {
 	if defaultLocale == "" {
 		defaultLocale = "en"
 	}
-	return &ContestsHandler{service: service, budgets: newBudgets(limiter, log), mw: mw, log: log, defaultLocale: defaultLocale}
+	return &ContestsHandler{service: service, budgets: newBudgets(limiter, log), tables: tables,
+		rejudging: NewSlotPerKey(), rejudges: NewSlots(RejudgesAtOnce),
+		mw: mw, log: log, defaultLocale: defaultLocale}
 }
 
 // Mount registers the routes under /contests.
@@ -122,6 +132,11 @@ func (h *ContestsHandler) Mount(r chi.Router) {
 				r.With(h.budgets.perAccount(answerSaves)).
 					Put("/questions/{"+questionIDParam+"}/answers", h.saveAnswers)
 				r.Delete("/questions/{"+questionIDParam+"}", h.deleteQuestion)
+				// Regrading the stored answers by the corrected ones
+				// (rejudge_handler.go), open while the contest runs and once
+				// it has finished.
+				r.Post("/rejudge/preview", h.previewRejudge)
+				r.Post("/rejudge", h.applyRejudge)
 
 				// The contest as a file (contest_package.go). Under
 				// contest.edit, not contest.view, because the package carries
@@ -1004,7 +1019,7 @@ var contestUserErrors = usersErrors.with(
 )
 
 // fail maps a domain error to a response. The mapping lives in contestsErrors
-// (errortable.go); this adds the answer that carries details and the 500
+// (errortable.go); this adds the answers that carry details and the 500
 // fallback.
 func (h *ContestsHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	// Checked first: no contests error wraps a users one, so the order cannot
@@ -1020,6 +1035,14 @@ func (h *ContestsHandler) fail(w http.ResponseWriter, r *http.Request, err error
 		httpx.ErrorWithDetails(w, r, http.StatusUnprocessableEntity,
 			codeNotPublishable, notPublishableMessage,
 			map[string]any{"problems": problemsOf(err)})
+		return
+	}
+	// A rejudge's apply refused because its plan changed carries the plan as
+	// it is now, in the shape a preview answers.
+	var changed *contests.RejudgePlanChangedError
+	if errors.As(err, &changed) {
+		httpx.ErrorWithDetails(w, r, http.StatusConflict, codeRejudgePlanChanged, rejudgePlanChangedMessage,
+			map[string]any{"preview": toRejudgePlanResponse(changed.Plan)})
 		return
 	}
 	if contestsErrors.answer(w, r, h.log, err) {

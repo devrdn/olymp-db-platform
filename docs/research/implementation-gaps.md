@@ -390,6 +390,7 @@ mutating calls, all listed by `grep '"DELETE"\|"PATCH"\|"PUT"'` over
 | Delete a draft, `DELETE /contests/{id}` | `:89` | `docs/guide/02-use-cases.md:269` |
 | Extend the grace, `PATCH /contests/{id}/grace` | `:88` | `docs/guide/02-use-cases.md:332` |
 | Correct the reference answers after the start, `PUT /questions/{id}/answers` | `:109` today | `docs/guide/02-use-cases.md:298` today |
+| Preview and apply a rejudge, `POST /contests/{id}/rejudge/preview` and `POST /contests/{id}/rejudge` | `ContestsHandler.Mount` in `contests_handler.go` today | `docs/guide/02-use-cases.md:299` today |
 
 `PATCH /questions/{id}`, `PUT /questions/{id}/texts` and the first
 `PUT /questions/{id}/answers` predated the single Save button
@@ -397,7 +398,8 @@ mutating calls, all listed by `grep '"DELETE"\|"PATCH"\|"PUT"'` over
 were removed in `fa9dde20`. The answers route has since returned with another
 meaning: correcting a question's reference answers once the contest has
 started (`contests.Service.SaveAnswers`), for a rejudge to apply. No screen
-sends it yet; its line numbers are of the current code, not of `265c8653`.
+sends it yet, nor the two rejudge routes; their line numbers are of the
+current code, not of `265c8653`.
 
 Impact: an organiser cannot delete an abandoned draft, and cannot keep a
 finished contest's databases past the grace period without calling the API by

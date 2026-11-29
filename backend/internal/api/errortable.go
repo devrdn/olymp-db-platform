@@ -592,7 +592,8 @@ var contestsErrors = joined(errorTable{
 		message: "The answer could not be recorded just now; try again in a moment", retryAfter: time.Second},
 	// Answers held the registrations past the rejudge's bounded wait, or the
 	// database ended a statement of it; nothing was regraded and a moment
-	// later it can be.
+	// later it can be. A rejudge refused for a taken slot carries its own,
+	// longer wait (enterRejudge).
 	{err: contests.ErrRejudgeBusy, status: http.StatusServiceUnavailable, code: codeRejudgeBusy,
 		message: "The rejudge could not be carried out just now; try it again in a moment", retryAfter: time.Second},
 	// The request is well formed and names real things; it asks for more
@@ -603,10 +604,15 @@ var contestsErrors = joined(errorTable{
 		message: "The rejudge takes points away from participants; confirm that to apply it"},
 	{err: contests.ErrRejudgeNotAvailable, status: http.StatusConflict, code: codeRejudgeNotAvailable,
 		message: "A contest is rejudged only while it runs or once it has finished"},
+	// The apply answers it with the plan as it is now (ContestsHandler.fail).
 	{err: contests.ErrRejudgePlanChanged, status: http.StatusConflict, code: codeRejudgePlanChanged,
-		message: "The rejudge would no longer do what its preview showed; look at the preview again"},
+		message: rejudgePlanChangedMessage},
 }, standingErrors)
 
 // notPublishableMessage is what an unready contest is told, with or without the
 // list of problems.
 const notPublishableMessage = "The contest is not ready to publish"
+
+// rejudgePlanChangedMessage is what an apply whose plan changed is told, with
+// or without the plan as it is now.
+const rejudgePlanChangedMessage = "The rejudge would no longer do what its preview showed; look at the preview again"

@@ -42,6 +42,9 @@ type contestFixture struct {
 	sessions *auth.SessionStore
 	actor    users.User
 	cookie   *http.Cookie
+	// tables records every contest whose cached standings the handler dropped.
+	tables *droppedTables
+	logs   *logBuffer
 }
 
 func newContestFixture(t *testing.T, permissions ...string) *contestFixture {
@@ -71,7 +74,8 @@ func newContestFixtureAuthz(t *testing.T, wrap func(auth.Authorizer) auth.Author
 	c := cache.NewMemory(1000)
 	t.Cleanup(func() { _ = c.Close() })
 
-	log := logging.New("error", io.Discard)
+	logs := &logBuffer{}
+	log := logging.New("error", logs)
 	sessions := auth.NewSessionStore(c, time.Hour)
 	token, err := sessions.Create(t.Context(), auth.Principal{UserID: actor.ID, Login: actor.Login})
 	if err != nil {
@@ -85,7 +89,8 @@ func newContestFixtureAuthz(t *testing.T, wrap func(auth.Authorizer) auth.Author
 	})
 
 	router := chi.NewRouter()
-	api.NewContestsHandler(stores.Service, auth.NewLimiter(c), mw, log, "en").Mount(router)
+	tables := &droppedTables{}
+	api.NewContestsHandler(stores.Service, auth.NewLimiter(c), mw, log, "en", tables).Mount(router)
 
 	return &contestFixture{
 		router:   router,
@@ -94,6 +99,8 @@ func newContestFixtureAuthz(t *testing.T, wrap func(auth.Authorizer) auth.Author
 		sessions: sessions,
 		actor:    actor,
 		cookie:   &http.Cookie{Name: sessionName, Value: token},
+		tables:   tables,
+		logs:     logs,
 	}
 }
 
@@ -138,13 +145,14 @@ func (r contestRoles) ContestRole(ctx context.Context, userID, contestID uuid.UU
 }
 
 func (f *contestFixture) do(method, path, body string) *httptest.ResponseRecorder {
-	var reader io.Reader
-	if body != "" {
-		reader = strings.NewReader(body)
-	}
-	req := httptest.NewRequest(method, path, reader)
+	return f.doAs(f.cookie, method, path, body)
+}
+
+// doAs is do with another session.
+func (f *contestFixture) doAs(cookie *http.Cookie, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, bodyReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(f.cookie)
+	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	f.router.ServeHTTP(rec, req)
 	return rec
@@ -622,9 +630,11 @@ func storedQuestions(t *testing.T, f *contestFixture, c contests.Contest) []cont
 }
 
 // versionGuardedSaves are every save of the contests handler that takes
-// expected_version: the three of the contest row, and every edit of its
-// content. The game's two typed saves are gameTypedSaves, on the game
-// handler; a guarded route on another handler needs a table of its own.
+// expected_version and moves the version: the three of the contest row, and
+// every edit of its content. A rejudge's apply takes it too but leaves the
+// version alone, so rejudge_handler_test.go holds its refusal. The game's two
+// typed saves are gameTypedSaves, on the game handler; a guarded route on
+// another handler needs a table of its own.
 var versionGuardedSaves = []versionGuardedSave{
 	{
 		name: "settings", status: contests.StatusDraft,
@@ -1464,7 +1474,7 @@ func TestANetworkTypedWithHostBitsIsSavedAsTheNetworkItNames(t *testing.T) {
 			Logger:        log,
 		})
 		router := chi.NewRouter()
-		api.NewContestsHandler(service, auth.NewLimiter(c), mw, log, "en").Mount(router)
+		api.NewContestsHandler(service, auth.NewLimiter(c), mw, log, "en", &droppedTables{}).Mount(router)
 		send := func(method, body string) *httptest.ResponseRecorder {
 			req := httptest.NewRequestWithContext(ctx, method, "/contests/"+contestID.String(), strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")

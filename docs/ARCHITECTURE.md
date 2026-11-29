@@ -1515,12 +1515,43 @@ open while the contest runs and once it has finished (section 7.3).
 - **Only a contest that is `running` or `finished` is rejudged**
   (`rejudge_not_available` otherwise): before the start nothing is answered,
   and an archived contest is a record.
+- **Over HTTP it is two routes under `contest.edit`**, `POST
+  /contests/{id}/rejudge/preview` and `POST /contests/{id}/rejudge`. Both take
+  `{"registrations": "all" | [ids], "questions": "all" | [ids]}`; an axis that
+  is neither, or an empty list, is a malformed body (`invalid_request`), and a
+  list past its bound is well formed and refused by the domain
+  (`rejudge_scope_too_large`). The apply adds `expected_version`, the
+  preview's `plan_digest` (hex, no longer than a SHA-256's,
+  `contests.RejudgeDigestChars`) and `confirm_losses`. Both answer the plan:
+  the contest version, the digest, the pairs examined and changed, the gaining
+  and losing pairs and the participants with at least one of each, those
+  reopened, the net points, and the changed pairs themselves. A plan may
+  change 20 000 pairs, so the answer lists the first 1000
+  (`api.MaxRejudgeChangesShown`), losers first, with `changes_truncated` and
+  every count whole; the digest covers the whole plan. `rejudge_plan_changed`
+  carries the plan as it is now under `preview`, in the same shape. Each route
+  spends two budgets after the permission and before the body is read,
+  refusals counted: a preview six a minute per account and ten per contest, an
+  apply four and six, the account charged first so that one organiser spends
+  at most their share of what the contest's staff have together
+  (`rejudge_too_often`). A rate does not bound the instant, so a rejudge then
+  takes a slot while it grades: one per contest, and two on the instance
+  (`api.RejudgesAtOnce`), each holding a pooled connection and a core; a
+  rejudge finding either taken is answered `rejudge_busy` with a `Retry-After`
+  of the grading bound (`contests.RejudgeGradingTime`), about as long as the
+  rejudge in its way grades. The count is in-process, as every `api.Slots` is,
+  so each replica keeps its own. An organiser who stops waiting while answers
+  are graded is answered `query_cancelled`, as the console answers one, and
+  nothing is logged.
 
 The standings, a frozen table, the prizes and the results export are computed
 from `submissions` when they are read, so they follow a rejudge with nothing
-more written. A frozen table shows the answers given before the freeze,
-graded by the corrected list: the cut-off is on `submitted_at`, which a
-rejudge never changes.
+more written but the caches. A frozen table shows the answers given before
+the freeze, graded by the corrected list: the cut-off is on `submitted_at`,
+which a rejudge never changes. The apply drops the instance's cached public
+and staff tables of the contest (`leaderboard.Service.Invalidate`) once it has
+committed; another instance serves its own until their time to live runs out,
+ten seconds for the public table and three for the staff one.
 
 ## 6.2 More than one language
 

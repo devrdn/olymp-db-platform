@@ -354,7 +354,7 @@ func newContestFixtureWith(t *testing.T, authorizer auth.Authorizer) *contestFix
 	})
 
 	router := chi.NewRouter()
-	api.NewContestsHandler(stores.Service, auth.NewLimiter(c), mw, log, "en").Mount(router)
+	api.NewContestsHandler(stores.Service, auth.NewLimiter(c), mw, log, "en", &droppedTables{}).Mount(router)
 
 	return &contestFixture{
 		router:   router,
@@ -390,7 +390,7 @@ func TestBothExportRoutesSurviveBeingMountedTogether(t *testing.T) {
 	})
 
 	router := chi.NewRouter()
-	api.NewContestsHandler(stores.Service, auth.NewLimiter(memory), mw, log, "en").Mount(router)
+	api.NewContestsHandler(stores.Service, auth.NewLimiter(memory), mw, log, "en", &droppedTables{}).Mount(router)
 	// Nobody is on the roster, so every play route refuses as not_a_participant.
 	nobody := api.Participation{Admitter: participationtest.NewAdmitter(participationtest.NewRoster(), nil, nil), Reads: &readBudget{}}
 	api.NewParticipantHandler(nobody, contests.NewReader(stores.Stories, stores.SchemaNotes, stores.Questions, conteststest.NewAttempts(stores.Submissions), nil),

@@ -613,7 +613,9 @@ func New(ctx context.Context, cfg config.Config, version string) (*App, error) {
 				Logger:    log,
 			}),
 			userService, limiter, authMiddleware, log),
-		api.NewContestsHandler(contestService, limiter, authMiddleware, log, cfg.DefaultLocale),
+		// A rejudge's apply drops the tables it rewrote from this instance's
+		// cache; another catches up within its TTL.
+		api.NewContestsHandler(contestService, limiter, authMiddleware, log, cfg.DefaultLocale, standings),
 		api.NewLeaderboardHandler(standings, limiter, authMiddleware, log, cfg.DefaultLocale),
 		api.NewArchiveHandler(archive.NewService(archive.Config{
 			Repository: postgres.NewArchive(pool),

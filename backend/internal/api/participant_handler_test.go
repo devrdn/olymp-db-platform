@@ -1239,7 +1239,7 @@ func TestParticipantRoutesDoNotShadowTheStaffContentEndpoints(t *testing.T) {
 	cookie := &http.Cookie{Name: sessionName, Value: token}
 
 	router := chi.NewRouter()
-	api.NewContestsHandler(stores.Service, auth.NewLimiter(c), mw, log, "en").Mount(router)
+	api.NewContestsHandler(stores.Service, auth.NewLimiter(c), mw, log, "en", &droppedTables{}).Mount(router)
 	reader := contests.NewReader(stores.Stories, stores.SchemaNotes, stores.Questions, conteststest.NewAttempts(stores.Submissions), stores.Sequence)
 	nobody := admitting(participationtest.NewRoster(), nil)
 	api.NewParticipantHandler(nobody, reader, &fakeHistory{}, stores.Service, answerRate(c, fixtureAnswersPerMinute), mw, log, "en").Mount(router)

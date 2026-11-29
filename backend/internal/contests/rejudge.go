@@ -22,8 +22,9 @@ var (
 	// it waited the whole bounded time for its registrations' locks
 	// (RejudgeStore.LockRegistrations) because participants were answering,
 	// or a statement of it was cancelled or lost a deadlock
-	// (RejudgeStore.Apply, RejudgeStore.Snapshot). Nothing was written;
-	// running it again is the remedy.
+	// (RejudgeStore.Apply, RejudgeStore.Snapshot). The HTTP layer answers a
+	// rejudge with it too when another holds the slot it needs. Nothing was
+	// written; running it again is the remedy.
 	ErrRejudgeBusy = errors.New("the rejudge could not be carried out just now")
 	// ErrRejudgeScopeTooLarge is a rejudge naming more registrations than
 	// MaxRejudgeRegistrations or more questions than MaxRejudgeQuestions,
@@ -71,11 +72,11 @@ const (
 // large. The time runs from just before the submissions are streamed and is
 // checked before each answer graded, so it includes the reading in between,
 // and one answer being matched is not interrupted: the bound is passed by at
-// most the cost of that one. Under the locks only the answers that arrived since the
-// unlocked pass are graded, in a fraction of what an answer waits for its
-// registration's lock.
+// most the cost of that one. Under the locks only the answers that arrived
+// since the unlocked pass are graded, in a fraction of what an answer waits
+// for its registration's lock.
 const (
-	rejudgeGradingTime       = 5 * time.Second
+	RejudgeGradingTime       = 5 * time.Second
 	rejudgeLockedGradingTime = time.Second
 )
 
@@ -222,6 +223,13 @@ type RejudgePlan struct {
 	Digest string
 }
 
+// FirstChanges is at most n of the plan's changes, in its order, and whether
+// it left some out.
+func (p RejudgePlan) FirstChanges(n int) ([]RejudgeChange, bool) {
+	listed := p.Changes[:min(len(p.Changes), n)]
+	return listed, len(listed) < len(p.Changes)
+}
+
 // RejudgeChange is one changed (registration, question) pair. The points are
 // the pair's own; the totals are the registration's, bonus credit included.
 type RejudgeChange struct {
@@ -257,7 +265,7 @@ func (s *Service) PreviewRejudge(ctx context.Context, cmd RejudgeCommand) (Rejud
 		if err != nil {
 			return err
 		}
-		r, err := s.planRejudge(ctx, c, cmd.Scope, false, verdicts{}, lists{}, rejudgeGradingTime)
+		r, err := s.planRejudge(ctx, c, cmd.Scope, false, verdicts{}, lists{}, RejudgeGradingTime)
 		plan = r.plan
 		return err
 	})
@@ -299,7 +307,7 @@ func (s *Service) ApplyRejudge(ctx context.Context, cmd RejudgeCommand) (Rejudge
 			return err
 		}
 		gradedAt = c.Version
-		_, err = s.confirmedPlan(ctx, c, cmd, false, graded, compiled, rejudgeGradingTime)
+		_, err = s.confirmedPlan(ctx, c, cmd, false, graded, compiled, RejudgeGradingTime)
 		return err
 	})
 	if err != nil {
@@ -733,6 +741,10 @@ func (r *regrade) total(version int64, totals map[uuid.UUID]int) {
 	r.plan.Digest = rejudgeDigest(version, r.rows)
 }
 
+// RejudgeDigestChars is the length of a RejudgePlan.Digest: the hex of a
+// SHA-256.
+const RejudgeDigestChars = 2 * sha256.Size
+
 // rejudgeDigest identifies what a plan writes: the contest version it was
 // made at and every changed row's new grade, rows being in submission order.
 // Nothing else is in it: the totals also follow from answers outside the
@@ -786,7 +798,7 @@ func (r regrade) auditPayload() map[string]any {
 		}
 		return named
 	}
-	listed := r.plan.Changes[:min(len(r.plan.Changes), maxRejudgeAuditPairs)]
+	listed, truncated := r.plan.FirstChanges(maxRejudgeAuditPairs)
 	pairs := make([]map[string]any, len(listed))
 	for i, c := range listed {
 		pairs[i] = map[string]any{
@@ -809,7 +821,7 @@ func (r regrade) auditPayload() map[string]any {
 		"net_points":     r.plan.NetPoints,
 		"pairs":          pairs,
 	}
-	if len(listed) < len(r.plan.Changes) {
+	if truncated {
 		payload["truncated"] = true
 	}
 	return payload

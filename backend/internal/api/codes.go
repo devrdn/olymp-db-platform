@@ -405,15 +405,17 @@ var (
 	codeRegistrationBusy = httpx.NewCode("registration_busy",
 		"The participant's registration was locked by another write for longer than an answer waits. Nothing was recorded; submitting again a moment later is the right response, and `Retry-After` says how soon.")
 	codeRejudgeBusy = httpx.NewCode("rejudge_busy",
-		"The rejudge, or its preview, could not be carried out just now: it waited for its participants' registrations longer than it may because answers to them were being written, or the database ended one of its statements, by the statement timeout or to break a deadlock. Nothing was regraded; running it again a moment later is the right response, and `Retry-After` says how soon.")
+		"The rejudge, or its preview, could not be carried out just now: another rejudge of the contest was grading, or as many rejudges as this instance grades at once; or it waited for its participants' registrations longer than it may because answers to them were being written; or the database ended one of its statements, by the statement timeout or to break a deadlock. Nothing was regraded; running it again a moment later is the right response, and `Retry-After` says how soon.")
 	codeRejudgeScopeTooLarge = httpx.NewCode("rejudge_scope_too_large",
 		"The rejudge covers more than one rejudge may: more participants or questions named than a list holds, more stored answers to read, more of them to rewrite while their participants wait, or answers that take longer to grade than it is given. Nothing was regraded; rejudge fewer questions or participants at a time.")
 	codeRejudgeLossesUnconfirmed = httpx.NewCode("rejudge_losses_unconfirmed",
 		"Applying the rejudge would take points or a solved question away from at least one participant, or, where the contest is decided by when a question was solved, move a solve to a later attempt, and the request did not confirm that. Nothing was regraded; send it again with `confirm_losses`.")
 	codeRejudgeNotAvailable = httpx.NewCode("rejudge_not_available",
 		"The contest's stored answers are rejudged only while it is running or once it has finished. Before the start there are none, and an archived contest is a record.")
+	codeRejudgeTooOften = httpx.NewCode("rejudge_too_often",
+		"This account, or the contest's staff together, previewed or applied more rejudges this minute than the installation allows, refused ones included: each grades every stored answer in its scope. Nothing was regraded; wait `Retry-After` seconds and try again.")
 	codeRejudgePlanChanged = httpx.NewCode("rejudge_plan_changed",
-		"What the rejudge would change is no longer what its preview showed: an answer arrived, or the contest or its reference answers were saved, in between. Nothing was regraded; the response carries the preview as it is now, to confirm instead.")
+		"What the rejudge would change is no longer what its preview showed: an answer arrived, or the contest or its reference answers were saved, in between. Nothing was regraded; the response carries the preview as it is now under `preview`, in the shape a preview answers, to confirm instead.")
 	codeQuestionNotOpen = httpx.NewCode("question_not_open",
 		"The contest answers questions in sequence and a question ordered before this one is not closed yet — not answered correctly, and not out of attempts. Answer the earlier one first.")
 
