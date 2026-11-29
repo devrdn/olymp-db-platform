@@ -255,8 +255,12 @@ func TestSubmitRefusesAnUnopenedQuestionInASequentialContest(t *testing.T) {
 // highest open position; whether one question is open is Submit's to decide.
 type openThrough map[uuid.UUID]int
 
-func (g openThrough) OpenThrough(_ context.Context, _, registrationID uuid.UUID) (int, error) {
-	return g[registrationID], nil
+func (g openThrough) OpenThroughOf(_ context.Context, _ uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]int, error) {
+	through := make(map[uuid.UUID]int, len(ids))
+	for _, id := range ids {
+		through[id] = g[id]
+	}
+	return through, nil
 }
 
 // §6.1.1: a question is open at or below the registration's open position,

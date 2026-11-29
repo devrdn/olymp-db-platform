@@ -86,26 +86,46 @@ func questionReachable(alias, contest, registration, sequential string) string {
 	))`
 }
 
-// OpenThrough returns the highest position open to registrationID: the
-// larger of the lowest question not closed and the reached position, or
+// OpenThroughOf is one statement whatever ids holds. Per registration it is
+// the larger of the lowest question not closed and the reached position, or
 // math.MaxInt when every question is closed. Hidden questions count
 // (§6.1.1). The subqueries use the UNIQUE (registration_id, question_id,
 // attempt_no) index on submissions, the UNIQUE (contest_id, ord) index on
 // questions and the registrations primary key (CLAUDE.md rule 7).
-func (r *Sequence) OpenThrough(ctx context.Context, contestID, registrationID uuid.UUID) (int, error) {
-	var lowest *int
-	var reached int
-	err := r.querier(ctx).QueryRow(ctx, `
-		SELECT (SELECT MIN(q.ord)
+func (r *Sequence) OpenThroughOf(ctx context.Context, contestID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]int, error) {
+	through := make(map[uuid.UUID]int, len(ids))
+	if len(ids) == 0 {
+		return through, nil
+	}
+	rows, err := r.querier(ctx).Query(ctx, `
+		SELECT named.id,
+		       (SELECT MIN(q.ord)
 		        FROM questions q
-		        WHERE q.contest_id = $1 AND NOT `+questionClosed("q", "$2")+`),
-		       `+reachedOrd("$2"),
-		contestID, registrationID).Scan(&lowest, &reached)
+		        WHERE q.contest_id = $1 AND NOT `+questionClosed("q", "named.id")+`),
+		       `+reachedOrd("named.id")+`
+		FROM unnest($2::uuid[]) AS named(id)`, contestID, ids)
 	if err != nil {
-		return 0, fmt.Errorf("find the open positions for contest %s: %w", contestID, err)
+		return nil, fmt.Errorf("find the open positions for contest %s: %w", contestID, err)
 	}
-	if lowest == nil {
-		return math.MaxInt, nil
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id      uuid.UUID
+			lowest  *int
+			reached int
+		)
+		if err := rows.Scan(&id, &lowest, &reached); err != nil {
+			return nil, fmt.Errorf("scan the open positions for contest %s: %w", contestID, err)
+		}
+		if lowest == nil {
+			through[id] = math.MaxInt
+			continue
+		}
+		through[id] = max(*lowest, reached)
 	}
-	return max(*lowest, reached), nil
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("find the open positions for contest %s: %w", contestID, err)
+	}
+	return through, nil
 }

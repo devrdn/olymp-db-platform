@@ -78,16 +78,19 @@ func SequentialGateContract(t *testing.T, each func(t *testing.T, run func(conte
 	}
 	openThrough := func(t *testing.T, ctx context.Context, target SequenceTarget, registration uuid.UUID, contest uuid.UUID) int {
 		t.Helper()
-		got, err := target.Gate.OpenThrough(ctx, contest, registration)
+		got, err := target.Gate.OpenThroughOf(ctx, contest, []uuid.UUID{registration})
 		if err != nil {
-			t.Fatalf("OpenThrough() = %v", err)
+			t.Fatalf("OpenThroughOf() = %v", err)
 		}
-		return got
+		if len(got) != 1 {
+			t.Fatalf("OpenThroughOf(one registration) = %v, want its position alone", got)
+		}
+		return got[registration]
 	}
 	expectOpenThrough := func(t *testing.T, ctx context.Context, target SequenceTarget, want int, why string) {
 		t.Helper()
 		if got := openThrough(t, ctx, target, target.RegistrationID, target.ContestID); got != want {
-			t.Errorf("OpenThrough() = %d, want %d: %s", got, want, why)
+			t.Errorf("OpenThroughOf() = %d, want %d: %s", got, want, why)
 		}
 	}
 
@@ -206,7 +209,42 @@ func SequentialGateContract(t *testing.T, each func(t *testing.T, run func(conte
 			expectOpenThrough(t, ctx, target, q1.Ord, "only the other participant answered question 1")
 
 			if got := openThrough(t, ctx, target, other, target.ContestID); got != q2.Ord {
-				t.Errorf("the other participant: OpenThrough() = %d, want question 2's %d", got, q2.Ord)
+				t.Errorf("the other participant: OpenThroughOf() = %d, want question 2's %d", got, q2.Ord)
+			}
+		})
+	})
+
+	t.Run("answers for several registrations at once, each by its own answers", func(t *testing.T) {
+		each(t, func(ctx context.Context, target SequenceTarget) {
+			q1 := question(t, ctx, target)
+			q2 := capped(t, ctx, target, 1)
+			q3 := question(t, ctx, target)
+			ahead, done, reached := target.NewRegistration(), target.NewRegistration(), target.NewRegistration()
+			answer(t, ctx, target, ahead, q1, true)
+			for _, q := range []contests.Question{q1, q2, q3} {
+				answer(t, ctx, target, done, q, q.ID != q2.ID)
+			}
+			target.Reach(ctx, reached, q3.Ord)
+			stranger := uuid.New()
+
+			got, err := target.Gate.OpenThroughOf(ctx, target.ContestID,
+				[]uuid.UUID{target.RegistrationID, ahead, done, reached, stranger})
+			if err != nil {
+				t.Fatalf("OpenThroughOf() = %v", err)
+			}
+			want := map[uuid.UUID]int{
+				target.RegistrationID: q1.Ord, ahead: q2.Ord, done: math.MaxInt, reached: q3.Ord, stranger: q1.Ord,
+			}
+			if len(got) != len(want) {
+				t.Errorf("OpenThroughOf() = %v, want %v", got, want)
+			}
+			for id, ord := range want {
+				if got[id] != ord {
+					t.Errorf("OpenThroughOf()[%s] = %d, want %d", id, got[id], ord)
+				}
+			}
+			if none, err := target.Gate.OpenThroughOf(ctx, target.ContestID, nil); err != nil || len(none) != 0 {
+				t.Errorf("OpenThroughOf(no registration) = %v, %v, want nothing", none, err)
 			}
 		})
 	})
@@ -240,7 +278,7 @@ func SequentialGateContract(t *testing.T, each func(t *testing.T, run func(conte
 				t.Fatalf("question 4 has position %d, want it past question 3's %d", q4.Ord, q3.Ord)
 			}
 			if got := openThrough(t, ctx, target, target.NewRegistration(), target.ContestID); got != q1.Ord {
-				t.Errorf("another participant: OpenThrough() = %d, want question 1's %d: only this one reached question 3", got, q1.Ord)
+				t.Errorf("another participant: OpenThroughOf() = %d, want question 1's %d: only this one reached question 3", got, q1.Ord)
 			}
 		})
 	})

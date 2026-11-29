@@ -16,20 +16,23 @@ import (
 // attempt checks Insert folds in: while answers are taken, content cannot be
 // edited (Contest.ContentEditable), so the state only grows more open.
 type SequentialGate interface {
-	// OpenThrough returns the highest position open to registrationID: the
-	// larger of the lowest unclosed question's position and the highest the
-	// registration reached, or math.MaxInt once every question is closed.
-	// Every question at or below it is open, so a list needs one statement
-	// rather than one per question.
-	OpenThrough(ctx context.Context, contestID, registrationID uuid.UUID) (int, error)
+	// OpenThroughOf returns, for each registration ids names, the highest
+	// position open to it: the larger of the lowest unclosed question's
+	// position and the highest the registration reached, or math.MaxInt once
+	// every question is closed. Every question at or below it is open, so a
+	// list needs one statement rather than one per question, and so do
+	// several registrations. An id that names no registration reads as one
+	// that answered nothing.
+	OpenThroughOf(ctx context.Context, contestID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]int, error)
 }
 
 // questionOpen reports whether the question at position ord is open for
-// registrationID: at or below its OpenThrough. The first question always is.
+// registrationID: at or below its OpenThroughOf. The first question always
+// is.
 func questionOpen(ctx context.Context, gate SequentialGate, contestID, registrationID uuid.UUID, ord int) (bool, error) {
-	through, err := gate.OpenThrough(ctx, contestID, registrationID)
+	through, err := gate.OpenThroughOf(ctx, contestID, []uuid.UUID{registrationID})
 	if err != nil {
 		return false, err
 	}
-	return ord <= through, nil
+	return ord <= through[registrationID], nil
 }

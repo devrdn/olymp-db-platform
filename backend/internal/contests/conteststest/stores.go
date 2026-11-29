@@ -1402,34 +1402,30 @@ func (g *SequentialProgress) Reach(registrationID uuid.UUID, ord int) {
 	g.reached[registrationID] = ord
 }
 
-// OpenThrough mirrors postgres.Sequence.OpenThrough.
-func (g *SequentialProgress) OpenThrough(ctx context.Context, contestID, registrationID uuid.UUID) (int, error) {
+// OpenThroughOf mirrors postgres.Sequence.OpenThroughOf.
+func (g *SequentialProgress) OpenThroughOf(ctx context.Context, contestID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]int, error) {
 	all, err := g.questions.List(ctx, contestID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 
-	lowest := math.MaxInt
-	for _, q := range all {
-		submissions := g.submissions.All(registrationID, q.ID)
-		closed := false
-		for _, s := range submissions {
-			if s.IsCorrect {
-				closed = true
-				break
+	through := make(map[uuid.UUID]int, len(ids))
+	for _, id := range ids {
+		lowest := math.MaxInt
+		for _, q := range all {
+			submissions := g.submissions.All(id, q.ID)
+			closed := slices.ContainsFunc(submissions, func(s contests.Submission) bool { return s.IsCorrect }) ||
+				(q.MaxAttempts != nil && len(submissions) >= *q.MaxAttempts)
+			if !closed && q.Ord < lowest {
+				lowest = q.Ord
 			}
 		}
-		if !closed && q.MaxAttempts != nil && len(submissions) >= *q.MaxAttempts {
-			closed = true
+		if lowest != math.MaxInt {
+			lowest = max(lowest, g.reached[id])
 		}
-		if !closed && q.Ord < lowest {
-			lowest = q.Ord
-		}
+		through[id] = lowest
 	}
-	if lowest == math.MaxInt {
-		return math.MaxInt, nil
-	}
-	return max(lowest, g.reached[registrationID]), nil
+	return through, nil
 }
 
 // All lists the stored submissions for a registration and question, in

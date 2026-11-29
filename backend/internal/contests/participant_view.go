@@ -135,10 +135,11 @@ func (r *Reader) Questions(ctx context.Context, contestID, registrationID uuid.U
 	// once rather than per question.
 	var openThrough int
 	if sequential {
-		openThrough, err = r.sequence.OpenThrough(ctx, contestID, registrationID)
+		through, err := r.sequence.OpenThroughOf(ctx, contestID, []uuid.UUID{registrationID})
 		if err != nil {
 			return nil, err
 		}
+		openThrough = through[registrationID]
 	}
 
 	out := make([]ParticipantQuestion, 0, len(visible))
