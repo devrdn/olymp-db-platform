@@ -107,11 +107,15 @@ func RejudgeStoreContract(t *testing.T, each func(t *testing.T, run func(context
 		}
 		return got
 	}
-	lockedOne := func(t *testing.T, ctx context.Context, target RejudgeTarget, registration uuid.UUID) contests.RejudgeRegistration {
+	// stored reads one registration as a rejudge sees it, locking nothing.
+	stored := func(t *testing.T, ctx context.Context, target RejudgeTarget, registration uuid.UUID) contests.RejudgeRegistration {
 		t.Helper()
-		got := locked(t, ctx, target, contests.RejudgeScope{ContestID: target.ContestID, Registrations: []uuid.UUID{registration}, AllQuestions: true})
+		got, err := target.Store.Registrations(ctx, contests.RejudgeScope{ContestID: target.ContestID, Registrations: []uuid.UUID{registration}, AllQuestions: true})
+		if err != nil {
+			t.Fatalf("Registrations() = %v", err)
+		}
 		if len(got) != 1 || got[0].ID != registration {
-			t.Fatalf("LockRegistrations(%s) = %+v, want that registration alone", registration, got)
+			t.Fatalf("Registrations(%s) = %+v, want that registration alone", registration, got)
 		}
 		return got[0]
 	}
@@ -331,7 +335,7 @@ func RejudgeStoreContract(t *testing.T, each func(t *testing.T, run func(context
 			if err := target.Registrations.RefreshScores(ctx, []uuid.UUID{ann, bob}); err != nil {
 				t.Fatalf("RefreshScores() = %v", err)
 			}
-			if got := lockedOne(t, ctx, target, ann).TotalScore; got != 7 {
+			if got := stored(t, ctx, target, ann).TotalScore; got != 7 {
 				t.Fatalf("total before the regrade = %d, want 7 (10 less one 30%% penalty)", got)
 			}
 
@@ -345,19 +349,19 @@ func RejudgeStoreContract(t *testing.T, each func(t *testing.T, run func(context
 			if len(foretold) != 2 || foretold[ann] != 10 || foretold[bob] != 0 {
 				t.Errorf("TotalsWith() = %v, want 10 for %s and 0 for %s", foretold, ann, bob)
 			}
-			if got := lockedOne(t, ctx, target, ann).TotalScore; got != 7 {
+			if got := stored(t, ctx, target, ann).TotalScore; got != 7 {
 				t.Errorf("total after TotalsWith alone = %d, want it still 7: it writes nothing", got)
 			}
 
 			write(t, ctx, target, nil, changes...)
-			if got := lockedOne(t, ctx, target, ann).TotalScore; got != 7 {
+			if got := stored(t, ctx, target, ann).TotalScore; got != 7 {
 				t.Errorf("total after WriteRegrade alone = %d, want it still 7: the recount is RefreshScores'", got)
 			}
 			if err := target.Registrations.RefreshScores(ctx, []uuid.UUID{ann, bob}); err != nil {
 				t.Fatalf("RefreshScores() = %v", err)
 			}
 			for id, want := range foretold {
-				if got := lockedOne(t, ctx, target, id).TotalScore; got != want {
+				if got := stored(t, ctx, target, id).TotalScore; got != want {
 					t.Errorf("RefreshScores wrote %d for %s, TotalsWith foretold %d", got, id, want)
 				}
 			}
@@ -370,13 +374,13 @@ func RejudgeStoreContract(t *testing.T, each func(t *testing.T, run func(context
 			bob := target.NewRegistration(target.ContestID, "bob")
 			reached := func(id uuid.UUID) int {
 				t.Helper()
-				ord := lockedOne(t, ctx, target, id).SequenceReachedOrd
+				ord := stored(t, ctx, target, id).SequenceReachedOrd
 				if ord == nil {
 					return 0
 				}
 				return *ord
 			}
-			if got := lockedOne(t, ctx, target, ann).SequenceReachedOrd; got != nil {
+			if got := stored(t, ctx, target, ann).SequenceReachedOrd; got != nil {
 				t.Fatalf("reached position before any rejudge = %d, want none", *got)
 			}
 
@@ -389,38 +393,136 @@ func RejudgeStoreContract(t *testing.T, each func(t *testing.T, run func(context
 			if got := reached(ann); got != 6 {
 				t.Errorf("reached position after 6 = %d, want 6", got)
 			}
-			if got := lockedOne(t, ctx, target, bob).SequenceReachedOrd; got != nil {
+			if got := stored(t, ctx, target, bob).SequenceReachedOrd; got != nil {
 				t.Errorf("reached position of a registration no rejudge named = %d, want none", *got)
 			}
 		})
 	})
 
-	t.Run("locks the contest's registrations in identifier order", func(t *testing.T) {
+	t.Run("locks the registrations with an answer in scope, in identifier order", func(t *testing.T) {
 		each(t, func(ctx context.Context, target RejudgeTarget) {
+			q := question(t, ctx, target, contests.Question{Points: 10})
+			other := question(t, ctx, target, contests.Question{Points: 5})
 			want := map[uuid.UUID]string{}
 			for _, name := range []string{"ann", "bob", "cyd", "dee"} {
-				want[target.NewRegistration(target.ContestID, name)] = name
+				id := target.NewRegistration(target.ContestID, name)
+				want[id] = name
+				answer(t, ctx, target, id, q, "an answer", false)
 			}
+			idle := target.NewRegistration(target.ContestID, "eve")
+			elsewhere := target.NewRegistration(target.ContestID, "fay")
+			answer(t, ctx, target, elsewhere, other, "an answer", false)
 			guest := target.NewRegistration(target.NewContest(), "guest")
+			oneQuestion := contests.RejudgeScope{ContestID: target.ContestID, AllRegistrations: true, Questions: []uuid.UUID{q.ID}}
 
-			got := locked(t, ctx, target, all(target))
+			got := locked(t, ctx, target, oneQuestion)
 			if len(got) != len(want) {
-				t.Fatalf("LockRegistrations(all) = %+v, want the contest's %d registrations and no other", got, len(want))
+				t.Fatalf("LockRegistrations(everybody, one question) = %+v, want the %d registrations that answered it and no other", got, len(want))
 			}
 			for i, r := range got {
 				if name, ok := want[r.ID]; !ok || r.FullName != name || r.TotalScore != 0 {
-					t.Errorf("registration %d = %+v, want one of the contest's with its full name and no score", i, r)
+					t.Errorf("registration %d = %+v, want one that answered the question, with its full name and no score", i, r)
 				}
 				if i > 0 && bytes.Compare(got[i-1].ID[:], r.ID[:]) >= 0 {
 					t.Errorf("registration %d (%s) does not follow %s in identifier order", i, r.ID, got[i-1].ID)
 				}
 			}
+			if whole := locked(t, ctx, target, all(target)); len(whole) != len(want)+1 {
+				t.Errorf("LockRegistrations(all) = %+v, want everybody with an answer to any question, %d", whole, len(want)+1)
+			}
 
 			named := locked(t, ctx, target, contests.RejudgeScope{
-				ContestID: target.ContestID, Registrations: []uuid.UUID{got[2].ID, guest, got[0].ID}, AllQuestions: true,
+				ContestID: target.ContestID, Registrations: []uuid.UUID{got[2].ID, guest, idle, got[0].ID}, AllQuestions: true,
 			})
 			if len(named) != 2 || named[0].ID != got[0].ID || named[1].ID != got[2].ID {
-				t.Errorf("LockRegistrations(two of ours and another contest's) = %+v, want ours alone, in order", named)
+				t.Errorf("LockRegistrations(two of ours, one with no answer, another contest's) = %+v, want the two with answers, in order", named)
+			}
+		})
+	})
+
+	t.Run("reads without a lock every registration a list names, and of all only those with an answer in scope", func(t *testing.T) {
+		each(t, func(ctx context.Context, target RejudgeTarget) {
+			q := question(t, ctx, target, contests.Question{Points: 10})
+			ann := target.NewRegistration(target.ContestID, "ann")
+			idle := target.NewRegistration(target.ContestID, "bob")
+			guest := target.NewRegistration(target.NewContest(), "guest")
+			answer(t, ctx, target, ann, q, "an answer", false)
+			write(t, ctx, target, map[uuid.UUID]int{ann: 2})
+			ids := func(regs []contests.RejudgeRegistration) []uuid.UUID {
+				out := make([]uuid.UUID, len(regs))
+				for i, r := range regs {
+					out[i] = r.ID
+				}
+				return out
+			}
+			read := func(scope contests.RejudgeScope) []contests.RejudgeRegistration {
+				t.Helper()
+				got, err := target.Store.Registrations(ctx, scope)
+				if err != nil {
+					t.Fatalf("Registrations() = %v", err)
+				}
+				return got
+			}
+
+			listed := read(contests.RejudgeScope{ContestID: target.ContestID, Registrations: []uuid.UUID{ann, idle, guest}, AllQuestions: true})
+			both := []uuid.UUID{ann, idle}
+			slices.SortFunc(both, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+			if !slices.Equal(ids(listed), both) {
+				t.Errorf("Registrations(a list) = %+v, want both of the contest's it names, answers or not, in identifier order", listed)
+			}
+			whole := read(all(target))
+			if len(whole) != 1 || whole[0].ID != ann || whole[0].FullName != "ann" || whole[0].TotalScore != 0 ||
+				whole[0].SequenceReachedOrd == nil || *whole[0].SequenceReachedOrd != 2 {
+				t.Errorf("Registrations(all) = %+v, want ann alone, with her name, total and reached position", whole)
+			}
+			if !slices.Equal(ids(whole), ids(locked(t, ctx, target, all(target)))) {
+				t.Error("Registrations(all) and LockRegistrations(all) name different registrations")
+			}
+			if none := read(contests.RejudgeScope{ContestID: target.ContestID, AllQuestions: true}); len(none) != 0 {
+				t.Errorf("Registrations(no registration list) = %+v, want none", none)
+			}
+		})
+	})
+
+	t.Run("reads in a snapshot and hands back the function's own error", func(t *testing.T) {
+		each(t, func(ctx context.Context, target RejudgeTarget) {
+			q := question(t, ctx, target, contests.Question{Points: 10})
+			ann := target.NewRegistration(target.ContestID, "ann")
+			answer(t, ctx, target, ann, q, "an answer", false)
+
+			count := 0
+			err := target.Store.Snapshot(ctx, func(ctx context.Context) error {
+				var err error
+				count, err = target.Store.CountScope(ctx, all(target))
+				return err
+			})
+			if err != nil || count != 1 {
+				t.Errorf("Snapshot() = %v with %d submissions counted inside it, want 1 and no error", err, count)
+			}
+			refused := errors.New("the function refused")
+			if err := target.Store.Snapshot(ctx, func(context.Context) error { return refused }); !errors.Is(err, refused) {
+				t.Errorf("Snapshot() = %v, want the function's own error", err)
+			}
+		})
+	})
+
+	t.Run("applies in a transaction and hands back the function's own error", func(t *testing.T) {
+		each(t, func(_ context.Context, target RejudgeTarget) {
+			ran := false
+			err := target.Store.Apply(context.Background(), func(ctx context.Context) error {
+				ran = true
+				if _, err := target.Store.LockRegistrations(ctx, all(target)); err != nil {
+					t.Errorf("LockRegistrations() inside Apply = %v, want it to run: Apply opens the transaction", err)
+				}
+				return nil
+			})
+			if err != nil || !ran {
+				t.Errorf("Apply() = %v, ran %v, want the function run and no error", err, ran)
+			}
+
+			refused := errors.New("the function refused")
+			if err := target.Store.Apply(context.Background(), func(context.Context) error { return refused }); !errors.Is(err, refused) {
+				t.Errorf("Apply() = %v, want the function's own error", err)
 			}
 		})
 	})

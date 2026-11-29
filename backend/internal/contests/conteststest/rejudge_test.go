@@ -15,7 +15,7 @@ func TestRejudgeHonoursTheStoreContract(t *testing.T) {
 		submissions.Clock = func() time.Time { return FixtureNow }
 		registrations.Scores = NewScores(questions, submissions)
 		run(inUnitOfWork(), RejudgeTarget{
-			Store:         NewRejudge(questions, submissions, registrations, NewSequentialProgress(questions, submissions)),
+			Store:         NewRejudge(questions, submissions, registrations, NewSequentialProgress(questions, submissions), &UnitOfWork{}),
 			Registrations: registrations,
 			Questions:     questions,
 			Submissions:   submissions,

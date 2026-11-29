@@ -38,6 +38,10 @@ import {
   MAX_PENALTY_PCT,
   MAX_PRIZE_PLACES,
   MAX_QUESTION_TITLE_CHARS,
+  REJUDGE_MAX_CHANGES,
+  REJUDGE_MAX_QUESTIONS,
+  REJUDGE_MAX_REGISTRATIONS,
+  REJUDGE_MAX_SUBMISSIONS,
 } from "./contests-terms";
 import { FALLBACK_MAX_GAME_SCRIPT_BYTES } from "./game-terms";
 import { MAX_QUERY_SEARCH } from "./journal-terms";
@@ -97,6 +101,10 @@ const SAME: Record<string, number> = {
   "contests.MaxPenaltyPct": MAX_PENALTY_PCT,
   "contests.MaxPrizePlaces": MAX_PRIZE_PLACES,
   "contests.MaxQuestionTitleRunes": MAX_QUESTION_TITLE_CHARS,
+  "contests.MaxRejudgeChanges": REJUDGE_MAX_CHANGES,
+  "contests.MaxRejudgeQuestions": REJUDGE_MAX_QUESTIONS,
+  "contests.MaxRejudgeRegistrations": REJUDGE_MAX_REGISTRATIONS,
+  "contests.MaxRejudgeSubmissions": REJUDGE_MAX_SUBMISSIONS,
   "contests.MinDirectoryQueryLength": MIN_DIRECTORY_QUERY_LENGTH,
   "covers.MaxAttributionLen": MAX_COVER_ATTRIBUTION,
   "covers.MaxSourcePixels": COVER_MAX_PIXELS,

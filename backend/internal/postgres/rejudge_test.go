@@ -3,9 +3,13 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/devrdn/olymp-db-platform/backend/internal/audit"
 	"github.com/devrdn/olymp-db-platform/backend/internal/contests"
 	"github.com/devrdn/olymp-db-platform/backend/internal/contests/conteststest"
 	"github.com/devrdn/olymp-db-platform/backend/internal/platform/storage"
@@ -31,6 +35,180 @@ func TestRejudgeHonoursTheStoreContract(t *testing.T) {
 			})
 		})
 	})
+}
+
+// rejudgeService is the contest service over PostgreSQL as internal/app
+// composes it for a rejudge.
+func rejudgeService() *contests.Service {
+	return contests.NewService(contests.ServiceConfig{
+		Contests:      NewContests(testPool),
+		Questions:     NewQuestions(testPool),
+		Registrations: NewRegistrations(testPool),
+		Submissions:   NewSubmissions(testPool),
+		Sequence:      NewSequence(testPool),
+		Rejudge:       NewRejudge(testPool),
+		Audit:         audit.New(NewAuditSink(testPool)),
+		UnitOfWork:    storage.NewUnitOfWork(testPool),
+		Gate:          contests.NewGate(0),
+		GameReadiness: conteststest.NewGames(),
+		Covers:        NewCovers(testPool),
+		Appointees:    NewUsers(testPool),
+	})
+}
+
+// The whole apply on the real schema: answers recorded by the statement
+// that records them in production are left alone while the reference answers
+// stand, and once those are corrected the submissions, the totals, the
+// answer counters and the trail all follow.
+func TestARejudgeThroughTheServiceRewritesTheAnswersAndWhatFollowsFromThem(t *testing.T) {
+	withTx(t, func(ctx context.Context) {
+		organiser := makeUser(t, ctx, "rejudge-organiser")
+		contest := makeContest(t, ctx, organiser.ID)
+		exec(t, ctx, `UPDATE contests SET status = 'running', starts_at = now() - interval '1 hour',
+			ends_at = now() + interval '1 hour' WHERE id = $1`, contest)
+		questions, submissions := NewQuestions(testPool), NewSubmissions(testPool)
+		q, err := questions.Create(ctx, contests.Question{
+			ContestID: contest, Kind: contests.KindText, Points: 10, PenaltyPct: 20, IsVisible: true,
+		})
+		if err != nil {
+			t.Fatalf("Create() = %v", err)
+		}
+		accept := func(value string) {
+			t.Helper()
+			if err := questions.ReplaceAnswers(ctx, q.ID, []contests.Answer{{MatchKind: contests.MatchExact, Value: value}}); err != nil {
+				t.Fatalf("ReplaceAnswers() = %v", err)
+			}
+		}
+		accept("a")
+		ann := makeRegistration(t, ctx, contest, makeUser(t, ctx, "rejudge-ann").ID)
+		bob := makeRegistration(t, ctx, contest, makeUser(t, ctx, "rejudge-bob").ID)
+		answer := func(registration uuid.UUID, value string) {
+			t.Helper()
+			if _, err := submissions.Insert(ctx, contests.SubmissionRequest{
+				RegistrationID: registration, QuestionID: q.ID, Value: value, IsCorrect: value == "a",
+				Points: q.Points, PenaltyPerAttempt: q.Points * q.PenaltyPct / 100, Deadline: txNow(t, ctx).Add(time.Hour),
+			}); err != nil {
+				t.Fatalf("Insert(%q) = %v", value, err)
+			}
+		}
+		answer(ann, "x")
+		answer(ann, "b")
+		answer(ann, "a")
+		answer(bob, "a")
+		if err := NewRegistrations(testPool).RefreshScores(ctx, []uuid.UUID{ann, bob}); err != nil {
+			t.Fatalf("RefreshScores() = %v", err)
+		}
+
+		service := rejudgeService()
+		all := contests.RejudgeScope{ContestID: contest, AllRegistrations: true, AllQuestions: true}
+		rejudge := func() contests.RejudgePlan {
+			t.Helper()
+			plan, err := service.PreviewRejudge(ctx, contests.RejudgeCommand{ActorID: organiser.ID, Scope: all})
+			if err != nil {
+				t.Fatalf("PreviewRejudge() = %v", err)
+			}
+			applied, err := service.ApplyRejudge(ctx, contests.RejudgeCommand{
+				ActorID: organiser.ID, Scope: all, ExpectedVersion: &plan.ContestVersion, PlanDigest: plan.Digest, ConfirmLosses: true,
+			})
+			if err != nil {
+				t.Fatalf("ApplyRejudge() = %v", err)
+			}
+			if applied.Digest != plan.Digest {
+				t.Fatalf("applied the plan %s, previewed %s", applied.Digest, plan.Digest)
+			}
+			return applied
+		}
+		if plan := rejudge(); len(plan.Changes) != 0 || plan.PairsExamined != 2 {
+			t.Fatalf("rejudge with the answers unchanged = %+v, want 2 pairs examined and nothing to change", plan)
+		}
+
+		accept("b")
+		before, err := NewContests(testPool).ByID(ctx, contest)
+		if err != nil {
+			t.Fatalf("ByID() = %v", err)
+		}
+		plan := rejudge()
+		if plan.Gainers != 1 || plan.Losers != 1 || plan.Reopened != 1 || plan.NetPoints != -8 {
+			t.Errorf("plan = %+v, want ann gaining 2, bob losing 10 with his question open again", plan)
+		}
+
+		rows, err := storage.QuerierFrom(ctx, testPool).Query(ctx, `
+			SELECT s.registration_id, s.attempt_no, s.is_correct, s.points_awarded, s.after_solve
+			FROM submissions s WHERE s.question_id = $1 ORDER BY s.registration_id = $2 DESC, s.attempt_no`, q.ID, ann)
+		if err != nil {
+			t.Fatalf("read the submissions: %v", err)
+		}
+		var got []string
+		for rows.Next() {
+			var (
+				registration        uuid.UUID
+				attempt, points     int
+				correct, afterSolve bool
+			)
+			if err := rows.Scan(&registration, &attempt, &correct, &points, &afterSolve); err != nil {
+				t.Fatalf("scan a submission: %v", err)
+			}
+			got = append(got, fmt.Sprintf("%d:%t/%d/%t", attempt, correct, points, afterSolve))
+		}
+		rows.Close()
+		want := []string{"1:false/0/false", "2:true/8/false", "3:false/0/true", "1:false/0/false"}
+		if !slices.Equal(got, want) {
+			t.Errorf("submissions (attempt:correct/points/after-solve), ann's then bob's = %v, want %v", got, want)
+		}
+
+		total := func(registration uuid.UUID) (total int) {
+			t.Helper()
+			if err := storage.QuerierFrom(ctx, testPool).QueryRow(ctx,
+				`SELECT total_score FROM registrations WHERE id = $1`, registration).Scan(&total); err != nil {
+				t.Fatalf("read the total: %v", err)
+			}
+			return total
+		}
+		if total(ann) != 8 || total(bob) != 0 {
+			t.Errorf("totals = %d and %d, want 8 for ann and 0 for bob", total(ann), total(bob))
+		}
+		if c := readAnswerCounters(t, ctx, ann); c.correct != 1 || c.wrong != 1 {
+			t.Errorf("ann's counters = %+v, want 1 correct and 1 wrong: the attempt after the solve is neither", c)
+		}
+		if c := readAnswerCounters(t, ctx, bob); c.correct != 0 || c.wrong != 1 {
+			t.Errorf("bob's counters = %+v, want none correct and 1 wrong", c)
+		}
+
+		after, err := NewContests(testPool).ByID(ctx, contest)
+		if err != nil {
+			t.Fatalf("ByID() = %v", err)
+		}
+		if after.Version != before.Version {
+			t.Errorf("the rejudge moved the contest's version from %d to %d, want it left alone", before.Version, after.Version)
+		}
+
+		var entries, withAnAnswer int
+		if err := storage.QuerierFrom(ctx, testPool).QueryRow(ctx, `
+			SELECT count(*), count(*) FILTER (WHERE payload::text LIKE '%"value"%')
+			FROM audit_log WHERE action = $1 AND entity_id = $2`,
+			audit.ActionContestRejudge, contest.String()).Scan(&entries, &withAnAnswer); err != nil {
+			t.Fatalf("read the trail: %v", err)
+		}
+		if entries != 2 || withAnAnswer != 0 {
+			t.Errorf("the trail holds %d rejudge entries, %d with a value key, want the 2 applies and none", entries, withAnAnswer)
+		}
+	})
+}
+
+// everything is the fixture's whole contest as a rejudge's scope.
+func (f answerFixture) everything() contests.RejudgeScope {
+	return contests.RejudgeScope{ContestID: f.question.ContestID, AllRegistrations: true, AllQuestions: true}
+}
+
+// storeAnAnswer commits one wrong answer of the fixture's registration, which
+// is what puts the registration among those a rejudge locks.
+func (f answerFixture) storeAnAnswer(t *testing.T) {
+	t.Helper()
+	if _, err := testPool.Exec(t.Context(), `
+		INSERT INTO submissions (registration_id, question_id, attempt_no, value, is_correct)
+		VALUES ($1, $2, 1, 'stored', false)`, f.registrationID, f.question.ID); err != nil {
+		t.Fatalf("store an answer: %v", err)
+	}
 }
 
 // answerCounters is the part of registration_activity the answers feed.
@@ -102,7 +280,7 @@ func TestARegradeRecountsTheAnswerCountersAndTheBlindMarks(t *testing.T) {
 				IsCorrect: correct, PointsAwarded: points, AfterSolve: afterSolve}
 		}
 		store := NewRejudge(testPool)
-		if _, err := store.LockRegistrations(ctx, contests.RejudgeScope{ContestID: f.contest, AllRegistrations: true}); err != nil {
+		if _, err := store.LockRegistrations(ctx, contests.RejudgeScope{ContestID: f.contest, AllRegistrations: true, AllQuestions: true}); err != nil {
 			t.Fatalf("LockRegistrations() = %v", err)
 		}
 		if err := store.WriteRegrade(ctx, f.contest, []contests.RegradedRow{
@@ -156,13 +334,14 @@ func TestARegradeRecountsTheAnswerCountersAndTheBlindMarks(t *testing.T) {
 // registration's submissions while the other holds it.
 func TestAnAnswerWaitsForTheRejudgeHoldingItsRegistration(t *testing.T) {
 	f := makeAnswerFixture(t)
+	f.storeAnAnswer(t)
 	var holder int32
 	release := holdTransaction(t, func(ctx context.Context) error {
 		var err error
 		if holder, err = backendPID(ctx); err != nil {
 			return err
 		}
-		_, err = NewRejudge(testPool).LockRegistrations(ctx, contests.RejudgeScope{ContestID: f.question.ContestID, AllRegistrations: true})
+		_, err = NewRejudge(testPool).LockRegistrations(ctx, f.everything())
 		return err
 	})
 
@@ -182,12 +361,13 @@ func TestAnAnswerWaitsForTheRejudgeHoldingItsRegistration(t *testing.T) {
 // as busy, and the organiser runs it again.
 func TestARejudgeWhoseRegistrationsStayLockedIsRefusedAsBusy(t *testing.T) {
 	f := makeAnswerFixture(t)
+	f.storeAnAnswer(t)
 	release := holdTransaction(t, func(ctx context.Context) error {
 		return f.registrations.Lock(ctx, f.registrationID)
 	})
 
 	err := f.uow.Do(t.Context(), func(ctx context.Context) error {
-		_, err := NewRejudge(testPool).LockRegistrations(ctx, contests.RejudgeScope{ContestID: f.question.ContestID, AllRegistrations: true})
+		_, err := NewRejudge(testPool).LockRegistrations(ctx, f.everything())
 		return err
 	})
 	if herr := release(); herr != nil {
@@ -201,6 +381,7 @@ func TestARejudgeWhoseRegistrationsStayLockedIsRefusedAsBusy(t *testing.T) {
 // The statement timeout ending the lock statement is busy too (lockRows).
 func TestARejudgeWhoseLockStatementTimesOutIsRefusedAsBusy(t *testing.T) {
 	f := makeAnswerFixture(t)
+	f.storeAnAnswer(t)
 	release := holdTransaction(t, func(ctx context.Context) error {
 		return f.registrations.Lock(ctx, f.registrationID)
 	})
@@ -209,7 +390,7 @@ func TestARejudgeWhoseLockStatementTimesOutIsRefusedAsBusy(t *testing.T) {
 		if _, err := storage.QuerierFrom(ctx, testPool).Exec(ctx, `SET LOCAL statement_timeout = '200ms'`); err != nil {
 			return err
 		}
-		_, err := NewRejudge(testPool).LockRegistrations(ctx, contests.RejudgeScope{ContestID: f.question.ContestID, AllRegistrations: true})
+		_, err := NewRejudge(testPool).LockRegistrations(ctx, f.everything())
 		return err
 	})
 	if herr := release(); herr != nil {
@@ -220,12 +401,102 @@ func TestARejudgeWhoseLockStatementTimesOutIsRefusedAsBusy(t *testing.T) {
 	}
 }
 
+// A statement of the apply's transaction ended by the statement timeout is
+// contention, not a failure: the organiser is told to run the rejudge again,
+// and what the transaction had written is gone.
+func TestAnApplyWhoseStatementTimesOutIsRefusedAsBusyAndWritesNothing(t *testing.T) {
+	f := makeAnswerFixture(t)
+	err := NewRejudge(testPool).Apply(t.Context(), func(ctx context.Context) error {
+		querier := storage.QuerierFrom(ctx, testPool)
+		if _, err := querier.Exec(ctx, `UPDATE registrations SET total_score = 99 WHERE id = $1`, f.registrationID); err != nil {
+			return err
+		}
+		if _, err := querier.Exec(ctx, `SET LOCAL statement_timeout = '50ms'`); err != nil {
+			return err
+		}
+		_, err := querier.Exec(ctx, `SELECT pg_sleep(5)`)
+		return fmt.Errorf("a statement of the apply: %w", err)
+	})
+	if !errors.Is(err, contests.ErrRejudgeBusy) {
+		t.Fatalf("Apply() whose statement timed out = %v, want ErrRejudgeBusy", err)
+	}
+	var total int
+	if err := testPool.QueryRow(t.Context(), `SELECT total_score FROM registrations WHERE id = $1`, f.registrationID).Scan(&total); err != nil {
+		t.Fatalf("read the total: %v", err)
+	}
+	if total != 0 {
+		t.Errorf("total_score after the refused apply = %d, want 0: its transaction rolled back", total)
+	}
+}
+
+// A preview's statement the database cancels is the same answer as an
+// apply's, not an internal error.
+func TestASnapshotWhoseStatementTimesOutIsRefusedAsBusy(t *testing.T) {
+	if testPool == nil {
+		t.Skip("set CORE_DB_DSN to run the database tests")
+	}
+	err := NewRejudge(testPool).Snapshot(t.Context(), func(ctx context.Context) error {
+		querier := storage.QuerierFrom(ctx, testPool)
+		if _, err := querier.Exec(ctx, `SET LOCAL statement_timeout = '50ms'`); err != nil {
+			return err
+		}
+		_, err := querier.Exec(ctx, `SELECT pg_sleep(5)`)
+		return fmt.Errorf("a statement of the preview: %w", err)
+	})
+	if !errors.Is(err, contests.ErrRejudgeBusy) {
+		t.Fatalf("Snapshot() whose statement timed out = %v, want ErrRejudgeBusy", err)
+	}
+}
+
+// Two applies that each hold what the other waits for: the database ends one
+// of them as the deadlock's victim, which is answered busy, and the other
+// goes through.
+func TestAnApplyChosenAsADeadlockVictimIsRefusedAsBusy(t *testing.T) {
+	if testPool == nil {
+		t.Skip("set CORE_DB_DSN to run the database tests")
+	}
+	first, second := rand.Int64(), rand.Int64()
+	lock := func(ctx context.Context, key int64) error {
+		_, err := storage.QuerierFrom(ctx, testPool).Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, key)
+		return err
+	}
+	store := NewRejudge(testPool)
+	holding := make(chan struct{}, 2)
+	proceed := make(chan struct{})
+	apply := func(mine, theirs int64) error {
+		return store.Apply(context.Background(), func(ctx context.Context) error {
+			err := lock(ctx, mine)
+			holding <- struct{}{}
+			if err != nil {
+				return err
+			}
+			<-proceed
+			return lock(ctx, theirs)
+		})
+	}
+	results := make(chan error, 2)
+	go func() { results <- apply(first, second) }()
+	go func() { results <- apply(second, first) }()
+	<-holding
+	<-holding
+	close(proceed)
+
+	a, b := <-results, <-results
+	if a == nil {
+		a, b = b, a
+	}
+	if !errors.Is(a, contests.ErrRejudgeBusy) || b != nil {
+		t.Fatalf("the two applies ended %v and %v, want one ErrRejudgeBusy and one through", a, b)
+	}
+}
+
 // The bound is the lock statement's alone: the statements a rejudge runs next
 // wait as the session's own setting says.
 func TestLockRegistrationsPutsTheLockTimeoutBack(t *testing.T) {
 	withTx(t, func(ctx context.Context) {
 		f := newWatchFixture(t, ctx)
-		f.participant("ann")
+		ann, _ := f.participant("ann")
+		f.answer(ann, f.question, 1, false, f.at(time.Minute))
 		timeout := func() (setting string) {
 			t.Helper()
 			if err := storage.QuerierFrom(ctx, testPool).QueryRow(ctx, `SELECT current_setting('lock_timeout')`).Scan(&setting); err != nil {
@@ -235,7 +506,7 @@ func TestLockRegistrationsPutsTheLockTimeoutBack(t *testing.T) {
 		}
 		before := timeout()
 
-		if _, err := NewRejudge(testPool).LockRegistrations(ctx, contests.RejudgeScope{ContestID: f.contest, AllRegistrations: true}); err != nil {
+		if _, err := NewRejudge(testPool).LockRegistrations(ctx, contests.RejudgeScope{ContestID: f.contest, AllRegistrations: true, AllQuestions: true}); err != nil {
 			t.Fatalf("LockRegistrations() = %v", err)
 		}
 		if after := timeout(); after != before {
@@ -280,7 +551,7 @@ func TestARegradeWaitsForAQueryCompletionStillBeingWritten(t *testing.T) {
 	go func() {
 		regraded <- f.uow.Do(context.Background(), func(ctx context.Context) error {
 			store := NewRejudge(testPool)
-			if _, err := store.LockRegistrations(ctx, contests.RejudgeScope{ContestID: f.question.ContestID, AllRegistrations: true}); err != nil {
+			if _, err := store.LockRegistrations(ctx, f.everything()); err != nil {
 				return err
 			}
 			return store.WriteRegrade(ctx, f.question.ContestID, []contests.RegradedRow{{

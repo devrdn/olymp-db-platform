@@ -583,10 +583,21 @@ var contestsErrors = joined(errorTable{
 	// was not recorded and a moment later it will be.
 	{err: contests.ErrRegistrationBusy, status: http.StatusServiceUnavailable, code: codeRegistrationBusy,
 		message: "The answer could not be recorded just now; try again in a moment", retryAfter: time.Second},
-	// Answers held the registrations past the rejudge's bounded wait; nothing
-	// was regraded and a moment later it can be.
+	// Answers held the registrations past the rejudge's bounded wait, or the
+	// database ended a statement of it; nothing was regraded and a moment
+	// later it can be.
 	{err: contests.ErrRejudgeBusy, status: http.StatusServiceUnavailable, code: codeRejudgeBusy,
-		message: "Participants are answering right now; try the rejudge again in a moment", retryAfter: time.Second},
+		message: "The rejudge could not be carried out just now; try it again in a moment", retryAfter: time.Second},
+	// The request is well formed and names real things; it asks for more
+	// than one rejudge does.
+	{err: contests.ErrRejudgeScopeTooLarge, status: http.StatusUnprocessableEntity, code: codeRejudgeScopeTooLarge,
+		message: "The rejudge covers too much at once; rejudge fewer questions or participants at a time"},
+	{err: contests.ErrRejudgeLossesUnconfirmed, status: http.StatusConflict, code: codeRejudgeLossesUnconfirmed,
+		message: "The rejudge takes points away from participants; confirm that to apply it"},
+	{err: contests.ErrRejudgeNotAvailable, status: http.StatusConflict, code: codeRejudgeNotAvailable,
+		message: "A contest is rejudged only while it runs or once it has finished"},
+	{err: contests.ErrRejudgePlanChanged, status: http.StatusConflict, code: codeRejudgePlanChanged,
+		message: "The rejudge would no longer do what its preview showed; look at the preview again"},
 }, standingErrors)
 
 // notPublishableMessage is what an unready contest is told, with or without the

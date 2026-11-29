@@ -1185,7 +1185,9 @@ Notes:
   none lands graded by a list the rejudge has replaced.
 - `total_score` is recounted from the registration's submissions inside the
   transaction of every correct answer that can change it, under that lock, so
-  concurrent answers cannot each miss the other. The
+  concurrent answers cannot each miss the other; a rejudge recounts it the
+  same way, in one statement, for every registration whose answers it
+  rewrote. The
   leaderboard computes the same total from `submissions` at read time, which
   is what lets it apply a freeze cut-off; `total_score` serves the staff
   roster.
@@ -1303,7 +1305,10 @@ decisions are worth taking in advance:
    mid-contest would silently rewrite everybody's score, and the denormalised
    `total_score` would disagree with the recomputation. It is the same
    boundary the audit trail draws (section 9.2): a record fixes what was
-   decided then, not what is configured now.
+   decided then, not what is configured now. The one thing that writes
+   `points_awarded` again is a rejudge (below), an organiser's explicit,
+   previewed and recorded act, and it awards the attempt that now solves the
+   question exactly what an answer at that attempt is awarded.
 2. **The floor is zero per question.** A score cannot go negative. A question
    that can take more than it gives makes "do not answer" strictly better than
    "try", and the olympiad is about trying.
@@ -1410,6 +1415,110 @@ participant attempted.
 
 It is meaningful only with `question_mode = multi`; with `single` there is one
 question and the sequence degenerates.
+
+**A rejudge regrades the answers already stored by the reference answers as
+they are now.** A question that was missing an accepted answer is corrected by
+correcting its answers and rejudging, never by SQL on the production database.
+It is two operations of `internal/contests`, `PreviewRejudge` and
+`ApplyRejudge`.
+
+- **The scope has two axes**, participants and questions, each either all of
+  the contest's or a named list (at most 1000 registrations, 500 questions). A
+  list left empty names nothing; the whole axis is always asked for, never
+  arrived at. A named question or registration of another contest is not
+  found; a named participant who answered nothing in scope simply has nothing
+  to regrade.
+- **Each (registration, question) pair is regraded over its whole history, in
+  attempt order.** The first attempt the answers accept is the pair's only
+  correct row, awarded the question's points less the penalty for the attempts
+  before it, never below zero, by the same functions an answer is graded with
+  when it is made (zero under `icpc` and for a bonus). Attempts after it keep
+  their value and are marked `after_solve`: neither correct nor wrong.
+  Attempts before it are wrong. At most one correct row per pair is what
+  every reader of "solved" already assumes.
+- **It gives and it takes away.** A pair that loses its correct row is open
+  again when attempts remain, and closed with no points otherwise; attempts
+  spent before the rejudge stay spent. In a sequential contest a registration
+  with a reopened question keeps what it had reached: the apply reads the
+  highest position open to it before the write and records it in
+  `sequence_reached_ord` (every question closed counts as the last one), only
+  ever raising it. A second rejudge that restores the old answers lowers
+  nothing.
+- **Preview, then apply.** The preview takes no lock and writes nothing, and
+  reads in one snapshot, so its totals agree with its rows. It lists every
+  changed pair, the losers first and the largest loss first, with the pair's
+  points and the registration's total before and after (the total includes
+  the bonus credit), and counts the pairs examined, the gainers, the losers,
+  those reopened and the net points. A pair loses when it loses points or its
+  solve; where the result is decided by when a question was solved rather
+  than by points (`icpc`, `winner`), a solve that moves to a later attempt is
+  a loss too, and one that moves earlier a gain. The preview carries the
+  contest version and a digest: SHA-256 over that version and every changed
+  row's new grade.
+- **The apply writes what was previewed, or nothing.** It works the plan out
+  twice. First with nothing locked, exactly as a preview does, and refuses
+  there whatever it would refuse: a stale expected version
+  (`contest_changed`), a digest other than the one it was sent
+  (`rejudge_plan_changed`, with the plan as it is now: an answer that arrived
+  since the preview, or any other drift), a plan that takes a solve or points
+  from anybody without the request confirming it
+  (`rejudge_losses_unconfirmed`). A refused apply has then made nobody wait.
+  Second in one transaction: it locks the contest row, without moving its
+  version, refuses a contest saved since the first pass, locks in identifier
+  order the registrations that have an answer in scope, and works the plan
+  out again reading only the registrations it locked, so one that enrolled or
+  first answered while it waited is left alone: what it answers meanwhile is
+  graded by the corrected answers already. The same refusals apply under the
+  locks. Then it writes the submissions, the answer counters and blind marks
+  (section 9.4), the reached positions, the totals, and one audit entry
+  (section 9.2). A plan that changes nothing is applied too and leaves only
+  the entry.
+- **Grading stays out of the time the locks are held.** What grading costs is
+  set by the stored answers and the patterns they are matched against: a
+  participant may store thousands of long answers, and one pattern with
+  counted repetition costs milliseconds for each. The first pass keeps a
+  verdict for every answer it graded, and the pass under the locks grades
+  only the answers that arrived in between; the verdicts stand because the
+  reference answers are those of one contest version, which the second pass
+  finds unchanged. Grading is also bounded by time, five seconds without the
+  locks and in a preview, one second under them; past it the rejudge is
+  refused with `rejudge_scope_too_large` and nothing is written.
+- **The locks are taken contest first, then registrations**, an order nothing
+  else inverts: an answer takes its registration alone, a content edit the
+  contest alone. An answer of a registration the rejudge locked therefore
+  lands either before it, and is regraded, or after, graded by the corrected
+  answers. A registration with no answer in scope is not locked; its first
+  such answer, written meanwhile, is graded by the answers its own
+  transaction read, which are the corrected ones unless the correction
+  committed after that read and the rejudge took its locks before that
+  answer committed.
+- **It is bounded.** A rejudge reads at most 100 000 submissions and rewrites
+  at most 20 000; beyond either, and beyond the lists' bounds, it is refused
+  with `rejudge_scope_too_large`, in the preview already. The second bound is
+  the one that protects the contest: every registration it locked stays
+  locked until the commit, and an answer waits three seconds for that lock.
+  Measured on a memory-backed PostgreSQL 16 with 1000 registrations, they
+  were held about 0.45 s for one question regraded for everybody in a contest
+  of 100 000 submissions (5000 rows rewritten), about 1.05 s at the bound in
+  the same contest, and about 0.5 s in a sequential contest whose first
+  question reopened for all thousand, their reached positions read in one
+  statement. The bound counts the rows rewritten, not everything the hold
+  depends on: the totals, the blind marks and the answer counters are
+  recounted over all the touched registrations ever submitted, in scope or
+  not, so a thousand rewritten rows held the registrations 1.5 to 1.7 s in a
+  contest of 500 000 submissions. That is accepted: an olympiad has tens of
+  thousands. A statement of the rejudge the database ended, by the statement
+  timeout or to break a deadlock, is answered `rejudge_busy` like a lock it
+  could not get: nothing was written, and running it again is the remedy.
+- **Only a contest that is `running` or `finished` is rejudged**
+  (`rejudge_not_available` otherwise): before the start nothing is answered,
+  and an archived contest is a record.
+
+The standings, a frozen table, the prizes and the results export are computed
+from `submissions` when they are read, so they follow a rejudge with nothing
+more written. A frozen table shows the answers given before the freeze,
+graded by the corrected list: the cut-off is on `submitted_at`, which a
+rejudge never changes.
 
 ## 6.2 More than one language
 
@@ -2709,7 +2818,9 @@ making somebody discover it through a refusal.
 
 **There are two editability boundaries, not one.** Content freezes at the
 start: changing a question while people are answering it changes the problem
-under them. Settings stay open even at `running`, the query rate and the
+under them. A rejudge (section 6.1.1) is not an edit of the content: it takes
+the same lock on the contest's row, so it and a content edit take turns, and
+leaves the version where it was. Settings stay open even at `running`, the query rate and the
 result download among them, because extending the window after a power cut
 and fixing a mistyped network range are exactly what a running olympiad
 needs. What does not move is **shape**: the question mode,
@@ -3459,6 +3570,7 @@ The boundary follows a field's meaning, not its type:
 | Configuration: status, enrolment, timing, the window, `allowed_cidrs`, the question mode, points, a question's visibility, a contest's archive visibility and archive tasks, the SQL policy's flags, languages, roles | `from` → `to` | Small, and exactly what somebody asks about six months later |
 | Authored text: the story, wordings, titles | the fact of the change and the languages | Size and retention; and that is a job for versioning, not for audit |
 | Reference answers | the count only | Organisers read the journal |
+| A rejudge (`contest.rejudge`) | its scope (`"all"` or the identifiers), the counts, and each changed pair's identifiers with its points and correctness `from` → `to`; at most 1000 pairs, then `truncated` | What moved and for whom, never a submitted value or a reference answer |
 | Passwords, hashes, tokens | not recorded at all | Redacted at any depth before the write (section 7.2) |
 
 **The payload's size is bounded.** A list of CIDRs or languages is short, but

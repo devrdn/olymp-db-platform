@@ -10,6 +10,7 @@ import (
 	"github.com/devrdn/olymp-db-platform/backend/internal/platform/storage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -86,6 +87,69 @@ func (r *Rejudge) EachSubmission(ctx context.Context, scope contests.RejudgeScop
 	return nil
 }
 
+// rejudgeRegistrations is the registrations r a contests.RejudgeScope names,
+// by rejudgeScope's parameters, in the identifier order every rejudge locks
+// them in: those with a submission in scope and, when $6 holds, the others
+// its registration axis names too.
+const rejudgeRegistrations = `
+	SELECT r.id, u.full_name, r.total_score, r.sequence_reached_ord
+	FROM registrations r
+	JOIN users u ON u.id = r.user_id
+	WHERE r.contest_id = $1 AND ($2::boolean OR r.id = ANY($3::uuid[]))
+	  AND ($6::boolean OR EXISTS (SELECT 1` + rejudgeScope + ` AND s.registration_id = r.id))
+	ORDER BY r.id`
+
+func scanRejudgeRegistrations(into *[]contests.RejudgeRegistration) func(pgx.Rows) error {
+	return func(rows pgx.Rows) error {
+		for rows.Next() {
+			var reg contests.RejudgeRegistration
+			if err := rows.Scan(&reg.ID, &reg.FullName, &reg.TotalScore, &reg.SequenceReachedOrd); err != nil {
+				return err
+			}
+			*into = append(*into, reg)
+		}
+		return rows.Err()
+	}
+}
+
+// Registrations reads every registration a list names: the caller tells one
+// that is not the contest's from one that only answered nothing in scope.
+func (r *Rejudge) Registrations(ctx context.Context, scope contests.RejudgeScope) ([]contests.RejudgeRegistration, error) {
+	rows, err := r.querier(ctx).Query(ctx, rejudgeRegistrations, append(scopeArgs(scope), !scope.AllRegistrations)...)
+	if err != nil {
+		return nil, fmt.Errorf("read the registrations to rejudge: %w", err)
+	}
+	defer rows.Close()
+	var found []contests.RejudgeRegistration
+	if err := scanRejudgeRegistrations(&found)(rows); err != nil {
+		return nil, fmt.Errorf("read the registrations to rejudge: %w", err)
+	}
+	return found, nil
+}
+
+// endedByTheDatabase answers a statement PostgreSQL ended, by the statement
+// timeout or to break a deadlock, as a rejudge that could not be carried out
+// just now. Any other error passes through.
+func endedByTheDatabase(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (pgErr.Code == queryCanceled || pgErr.Code == deadlockDetected) {
+		return fmt.Errorf("%w: %w", contests.ErrRejudgeBusy, err)
+	}
+	return err
+}
+
+// Snapshot is a read-only repeatable-read transaction, which takes no lock a
+// writer waits for.
+func (r *Rejudge) Snapshot(ctx context.Context, read func(ctx context.Context) error) error {
+	return endedByTheDatabase(storage.NewUnitOfWork(r.pool).ReadSnapshot(ctx, read))
+}
+
+// Apply answers for the whole transaction, whichever statement the database
+// ended: the rejudge's own, the score recount's or the audit entry's.
+func (r *Rejudge) Apply(ctx context.Context, write func(ctx context.Context) error) error {
+	return endedByTheDatabase(storage.NewUnitOfWork(r.pool).Do(ctx, write))
+}
+
 // rejudgeLockWait bounds the wait for each registration's lock: longer than
 // registrationLockWait, since a rejudge can afford to wait where an answer
 // cannot.
@@ -98,23 +162,8 @@ func (r *Rejudge) LockRegistrations(ctx context.Context, scope contests.RejudgeS
 		return nil, err
 	}
 	var locked []contests.RejudgeRegistration
-	err := lockRows(ctx, r.querier(ctx), rejudgeLockWait, contests.ErrRejudgeBusy,
-		func(rows pgx.Rows) error {
-			for rows.Next() {
-				var reg contests.RejudgeRegistration
-				if err := rows.Scan(&reg.ID, &reg.FullName, &reg.TotalScore, &reg.SequenceReachedOrd); err != nil {
-					return err
-				}
-				locked = append(locked, reg)
-			}
-			return nil
-		}, `
-		SELECT r.id, u.full_name, r.total_score, r.sequence_reached_ord
-		FROM registrations r
-		JOIN users u ON u.id = r.user_id
-		WHERE r.contest_id = $1 AND ($2::boolean OR r.id = ANY($3::uuid[]))
-		ORDER BY r.id
-		FOR NO KEY UPDATE OF r`, scope.ContestID, scope.AllRegistrations, scope.Registrations)
+	err := lockRows(ctx, r.querier(ctx), rejudgeLockWait, contests.ErrRejudgeBusy, scanRejudgeRegistrations(&locked),
+		rejudgeRegistrations+` FOR NO KEY UPDATE OF r`, append(scopeArgs(scope), false)...)
 	if err != nil {
 		return nil, fmt.Errorf("lock the registrations to rejudge: %w", err)
 	}

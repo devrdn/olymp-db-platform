@@ -38,6 +38,7 @@ type Fixture struct {
 	Covers        *Covers
 	Submissions   *Submissions
 	Sequence      *SequentialProgress
+	Rejudge       *Rejudge
 	Users         *userstest.Repository
 	Access        *AccessCache
 	Audit         *Sink
@@ -78,6 +79,7 @@ func NewFixture() *Fixture {
 	}
 	f.Sequence = NewSequentialProgress(f.Questions, f.Submissions)
 	f.Registrations.Scores = NewScores(f.Questions, f.Submissions)
+	f.Rejudge = NewRejudge(f.Questions, f.Submissions, f.Registrations, f.Sequence, uow)
 	// Participants and staff carry the login the real repositories join in.
 	accounts := func(ctx context.Context, id uuid.UUID) (string, string) {
 		user, err := f.Users.ByID(ctx, id)
@@ -141,6 +143,7 @@ func NewFixture() *Fixture {
 		Covers:        f.Covers,
 		Submissions:   f.Submissions,
 		Sequence:      f.Sequence,
+		Rejudge:       f.Rejudge,
 		Users:         f.Users,
 		Appointees:    appointees{Repository: f.Users, managers: f.Managers, contests: f.Contests},
 		Audit:         audit.New(f.Audit),
@@ -161,6 +164,14 @@ func NewFixture() *Fixture {
 func (f *Fixture) WithGrace(grace time.Duration) *Fixture {
 	f.Gate = contests.NewGate(grace)
 	f.config.Gate = f.Gate
+	f.Service = contests.NewService(f.config).WithAccessCache(f.Access)
+	return f
+}
+
+// WithClock rebuilds Service reading now as its clock, for a test about time
+// passing while one operation runs. The stores keep the fixture's.
+func (f *Fixture) WithClock(now func() time.Time) *Fixture {
+	f.config.Now = now
 	f.Service = contests.NewService(f.config).WithAccessCache(f.Access)
 	return f
 }

@@ -135,6 +135,18 @@ export const MAX_QUESTION_TITLE_CHARS = 200;
 /** `contests.MaxPenaltyPct`: a question's penalty is a percentage. */
 export const MAX_PENALTY_PCT = 100;
 
+/** `contests.MaxRejudgeRegistrations`: the most participants one rejudge names; all of them is asked for as such. */
+export const REJUDGE_MAX_REGISTRATIONS = 1000;
+
+/** `contests.MaxRejudgeQuestions`: the most questions one rejudge names. */
+export const REJUDGE_MAX_QUESTIONS = 500;
+
+/** `contests.MaxRejudgeSubmissions`: the most stored answers one rejudge reads. */
+export const REJUDGE_MAX_SUBMISSIONS = 100_000;
+
+/** `contests.MaxRejudgeChanges`: the most stored answers one rejudge rewrites. */
+export const REJUDGE_MAX_CHANGES = 20_000;
+
 /** `covers.MaxUploadBytes`: the largest cover file taken. */
 export const COVER_MAX_BYTES = 8 * 1024 * 1024;
 

@@ -2118,6 +2118,7 @@ const ro = {
       "contest.question_delete": "A șters o întrebare",
       "contest.question_reorder": "A reordonat întrebările",
       "contest.answers_change": "A schimbat răspunsurile de referință",
+      "contest.rejudge": "A făcut recalcularea răspunsurilor",
       "contest.package_export": "A exportat pachetul olimpiadei",
       "contest.leaderboard_reveal": "A dezvăluit clasamentul final",
       "contest.monitor_view": "A vizualizat activitatea participanților",
@@ -2662,7 +2663,15 @@ const ro = {
     registration_busy:
       "Răspunsul dumneavoastră nu a putut fi înregistrat acum. Încercați din nou peste un moment.",
     rejudge_busy:
-      "Participanții răspund chiar acum. Reluați recalcularea peste un moment.",
+      "Recalcularea nu a putut fi făcută acum, cel mai probabil pentru că participanții răspund. Reluați-o peste un moment.",
+    rejudge_scope_too_large:
+      "Această recalculare cuprinde prea mult. O recalculare poate numi cel mult {rejudgeMaxRegistrations} de participanți și {rejudgeMaxQuestions} de întrebări, poate verifica cel mult {rejudgeMaxSubmissions} de răspunsuri și poate schimba cel mult {rejudgeMaxChanges} dintre ele. Recalculați mai puține întrebări sau mai puțini participanți odată.",
+    rejudge_losses_unconfirmed:
+      "Această recalculare ia puncte de la participanți. Pentru a o aplica, confirmați că înțelegeți acest lucru.",
+    rejudge_not_available:
+      "Recalcularea este posibilă doar cât timp olimpiada este în desfășurare sau după ce s-a încheiat.",
+    rejudge_plan_changed:
+      "Recalcularea nu ar mai schimba ceea ce a arătat previzualizarea: a sosit un răspuns sau olimpiada a fost salvată. Nu s-a modificat nimic. Vedeți ce ar schimba acum înainte de a aplica din nou.",
     question_not_open:
       "Această olimpiadă răspunde la întrebări în ordine. Răspundeți mai întâi la cea anterioară.",
     too_many_connections:

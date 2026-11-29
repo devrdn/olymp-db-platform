@@ -12,6 +12,10 @@ import {
   MAX_GRACE_PERIOD_MIN,
   MAX_ICPC_PENALTY_MIN,
   MAX_PRIZE_PLACES,
+  REJUDGE_MAX_CHANGES,
+  REJUDGE_MAX_QUESTIONS,
+  REJUDGE_MAX_REGISTRATIONS,
+  REJUDGE_MAX_SUBMISSIONS,
 } from "@/lib/api/contests-terms";
 import { RESULTS_MAX_ROWS } from "@/lib/api/leaderboard-terms";
 import {
@@ -63,6 +67,10 @@ export const BOUNDS = {
   prizePlacesMax: MAX_PRIZE_PLACES,
   questionMaxChars: QUESTION_MAX_CHARS,
   registrationNameMax: NAME_MAX_CHARS,
+  rejudgeMaxChanges: REJUDGE_MAX_CHANGES,
+  rejudgeMaxQuestions: REJUDGE_MAX_QUESTIONS,
+  rejudgeMaxRegistrations: REJUDGE_MAX_REGISTRATIONS,
+  rejudgeMaxSubmissions: REJUDGE_MAX_SUBMISSIONS,
   resultsMaxRows: RESULTS_MAX_ROWS,
   signInLockoutMinutes: SIGN_IN_ATTEMPT_WINDOW_MS / 60_000,
   signupCodeDigits: SIGNUP_CODE_DIGITS,

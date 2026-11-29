@@ -24,12 +24,23 @@ type Rejudge struct {
 	submissions   *Submissions
 	registrations *Registrations
 	sequence      *SequentialProgress
+	uow           *UnitOfWork
+	// Calls names every method called, in order, so a test can show a
+	// rejudge locked before it read and read before it wrote.
+	Calls []string
+	// Read is the scope of every EachSubmission, in order.
+	Read []contests.RejudgeScope
+	// OnLock runs inside LockRegistrations once the locked registrations are
+	// decided, standing in for whatever committed while the caller waited.
+	OnLock func()
+	// WriteErr, when set, is what WriteRegrade returns without writing.
+	WriteErr error
 }
 
 var _ contests.RejudgeStore = (*Rejudge)(nil)
 
-func NewRejudge(questions *Questions, submissions *Submissions, registrations *Registrations, sequence *SequentialProgress) *Rejudge {
-	return &Rejudge{questions: questions, submissions: submissions, registrations: registrations, sequence: sequence}
+func NewRejudge(questions *Questions, submissions *Submissions, registrations *Registrations, sequence *SequentialProgress, uow *UnitOfWork) *Rejudge {
+	return &Rejudge{questions: questions, submissions: submissions, registrations: registrations, sequence: sequence, uow: uow}
 }
 
 // named reports whether a scope's axis names id: all of it, or its list.
@@ -73,10 +84,13 @@ func regradeOrder(a, b contests.RegradeInput) int {
 }
 
 func (r *Rejudge) CountScope(_ context.Context, scope contests.RejudgeScope) (int, error) {
+	r.Calls = append(r.Calls, "CountScope")
 	return len(r.inScope(scope)), nil
 }
 
 func (r *Rejudge) EachSubmission(_ context.Context, scope contests.RejudgeScope, fn func(contests.RegradeInput) error) error {
+	r.Calls = append(r.Calls, "EachSubmission")
+	r.Read = append(r.Read, scope)
 	for _, in := range r.inScope(scope) {
 		if err := fn(in); err != nil {
 			return err
@@ -85,28 +99,64 @@ func (r *Rejudge) EachSubmission(_ context.Context, scope contests.RejudgeScope,
 	return nil
 }
 
-// LockRegistrations only refuses to run outside a unit of work, as the real
-// one does: the fake runs one caller at a time, so there is nothing to hold.
-func (r *Rejudge) LockRegistrations(ctx context.Context, scope contests.RejudgeScope) ([]contests.RejudgeRegistration, error) {
-	if !inTx(ctx) {
-		return nil, errors.New("locking a registration must run inside a transaction")
+func (r *Rejudge) Registrations(_ context.Context, scope contests.RejudgeScope) ([]contests.RejudgeRegistration, error) {
+	r.Calls = append(r.Calls, "Registrations")
+	return r.registrationsOf(scope, !scope.AllRegistrations), nil
+}
+
+// registrationsOf is the registrations of the scope's contest its
+// registration axis names, in identifier order: those with a submission in
+// scope, and with idle the others too.
+func (r *Rejudge) registrationsOf(scope contests.RejudgeScope, idle bool) []contests.RejudgeRegistration {
+	answered := map[uuid.UUID]bool{}
+	for _, in := range r.inScope(scope) {
+		answered[in.RegistrationID] = true
 	}
-	var locked []contests.RejudgeRegistration
+	var found []contests.RejudgeRegistration
 	for id, p := range r.registrations.byID {
-		if p.ContestID != scope.ContestID || !named(scope.AllRegistrations, scope.Registrations, id) {
+		if p.ContestID != scope.ContestID || !named(scope.AllRegistrations, scope.Registrations, id) || !(idle || answered[id]) {
 			continue
 		}
 		reg := contests.RejudgeRegistration{ID: id, FullName: p.FullName, TotalScore: p.TotalScore}
 		if ord, ok := r.sequence.reached[id]; ok {
 			reg.SequenceReachedOrd = &ord
 		}
-		locked = append(locked, reg)
+		found = append(found, reg)
 	}
-	slices.SortFunc(locked, func(a, b contests.RejudgeRegistration) int { return bytes.Compare(a.ID[:], b.ID[:]) })
+	slices.SortFunc(found, func(a, b contests.RejudgeRegistration) int { return bytes.Compare(a.ID[:], b.ID[:]) })
+	return found
+}
+
+// Snapshot runs read as it is: the fake runs one caller at a time, so every
+// read already sees one instant.
+func (r *Rejudge) Snapshot(ctx context.Context, read func(ctx context.Context) error) error {
+	r.Calls = append(r.Calls, "Snapshot")
+	return read(ctx)
+}
+
+// Apply runs write in the fixture's unit of work. Nothing here is ever busy:
+// the answers to contention are tested in internal/postgres/rejudge_test.go.
+func (r *Rejudge) Apply(ctx context.Context, write func(ctx context.Context) error) error {
+	r.Calls = append(r.Calls, "Apply")
+	return r.uow.Do(ctx, write)
+}
+
+// LockRegistrations only refuses to run outside a unit of work, as the real
+// one does: the fake runs one caller at a time, so there is nothing to hold.
+func (r *Rejudge) LockRegistrations(ctx context.Context, scope contests.RejudgeScope) ([]contests.RejudgeRegistration, error) {
+	r.Calls = append(r.Calls, "LockRegistrations")
+	if !inTx(ctx) {
+		return nil, errors.New("locking a registration must run inside a transaction")
+	}
+	locked := r.registrationsOf(scope, false)
+	if r.OnLock != nil {
+		r.OnLock()
+	}
 	return locked, nil
 }
 
 func (r *Rejudge) TotalsWith(_ context.Context, contestID uuid.UUID, changes []contests.RegradedRow) (map[uuid.UUID]int, error) {
+	r.Calls = append(r.Calls, "TotalsWith")
 	regraded, err := regradedByID(changes)
 	if err != nil {
 		return nil, err
@@ -141,8 +191,12 @@ func regradedByID(changes []contests.RegradedRow) (map[uuid.UUID]contests.Regrad
 // its registration and question, or anything outside the contest, as the real
 // one's transaction rolls back.
 func (r *Rejudge) WriteRegrade(ctx context.Context, contestID uuid.UUID, changes []contests.RegradedRow, reached map[uuid.UUID]int) error {
+	r.Calls = append(r.Calls, "WriteRegrade")
 	if !inTx(ctx) {
 		return errors.New("writing a regrade must run inside a transaction")
+	}
+	if r.WriteErr != nil {
+		return r.WriteErr
 	}
 	if _, err := regradedByID(changes); err != nil {
 		return err

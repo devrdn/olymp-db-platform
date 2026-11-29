@@ -588,7 +588,15 @@ func TestEveryContestsErrorHasItsAnswer(t *testing.T) {
 		contests.ErrRegistrationBusy: {status: http.StatusServiceUnavailable, code: "registration_busy",
 			message: "The answer could not be recorded just now; try again in a moment", retryAfter: "1"},
 		contests.ErrRejudgeBusy: {status: http.StatusServiceUnavailable, code: "rejudge_busy",
-			message: "Participants are answering right now; try the rejudge again in a moment", retryAfter: "1"},
+			message: "The rejudge could not be carried out just now; try it again in a moment", retryAfter: "1"},
+		contests.ErrRejudgeScopeTooLarge: {status: http.StatusUnprocessableEntity, code: "rejudge_scope_too_large",
+			message: "The rejudge covers too much at once; rejudge fewer questions or participants at a time"},
+		contests.ErrRejudgeLossesUnconfirmed: {status: http.StatusConflict, code: "rejudge_losses_unconfirmed",
+			message: "The rejudge takes points away from participants; confirm that to apply it"},
+		contests.ErrRejudgeNotAvailable: {status: http.StatusConflict, code: "rejudge_not_available",
+			message: "A contest is rejudged only while it runs or once it has finished"},
+		contests.ErrRejudgePlanChanged: {status: http.StatusConflict, code: "rejudge_plan_changed",
+			message: "The rejudge would no longer do what its preview showed; look at the preview again"},
 	}
 
 	declared := map[string]bool{}

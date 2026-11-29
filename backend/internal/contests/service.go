@@ -80,8 +80,11 @@ type ServiceConfig struct {
 	// Service without one panics there.
 	Submissions SubmissionRepository
 	// Sequence answers whether a question may be answered yet in a
-	// sequential contest (§6.1.1). Optional; only Submit uses it.
+	// sequential contest (§6.1.1). Optional; Submit and ApplyRejudge use it.
 	Sequence SequentialGate
+	// Rejudge reads and rewrites stored answers. Optional; only
+	// PreviewRejudge and ApplyRejudge use it.
+	Rejudge RejudgeStore
 	// GameReadiness lets the publish gate refuse a contest whose game is not
 	// built (§4.2). Required.
 	GameReadiness scheduleGames
@@ -124,6 +127,7 @@ type Service struct {
 	gameDatabases   GameDropper
 	submissions     SubmissionRepository
 	sequence        SequentialGate
+	rejudge         RejudgeStore
 	covers          scheduleCovers
 	games           scheduleGames
 	audit           *audit.Recorder
@@ -174,6 +178,7 @@ func NewService(cfg ServiceConfig) *Service {
 		gameDatabases:   cfg.GameDatabases,
 		submissions:     cfg.Submissions,
 		sequence:        cfg.Sequence,
+		rejudge:         cfg.Rejudge,
 		covers:          cfg.Covers,
 		games:           cfg.GameReadiness,
 		audit:           cfg.Audit,

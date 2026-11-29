@@ -86,8 +86,13 @@ const (
 	ActionQuestionDelete     = "contest.question_delete"
 	ActionQuestionReorder    = "contest.question_reorder"
 	ActionAnswersChange      = "contest.answers_change"
-	ActionManagerGrant       = "contest.manager_grant"
-	ActionManagerRevoke      = "contest.manager_revoke"
+	// ActionContestRejudge records stored answers regraded by the current
+	// reference answers: the scope, the counts and the changed pairs with
+	// their points and correctness before and after, never a submitted value
+	// or a reference answer.
+	ActionContestRejudge = "contest.rejudge"
+	ActionManagerGrant   = "contest.manager_grant"
+	ActionManagerRevoke  = "contest.manager_revoke"
 	// ActionContestSchemaNotesChange records the table descriptions being
 	// rewritten; the payload names the languages, never the text.
 	ActionContestSchemaNotesChange = "contest.schema_notes_change"
@@ -208,7 +213,7 @@ var actions = []string{
 	ActionGameBuildRequested,
 	ActionContestStoryChange, ActionQuestionCreate,
 	ActionQuestionUpdate, ActionQuestionDelete, ActionQuestionReorder,
-	ActionAnswersChange, ActionManagerGrant, ActionManagerRevoke,
+	ActionAnswersChange, ActionContestRejudge, ActionManagerGrant, ActionManagerRevoke,
 	ActionContestSchemaNotesChange,
 	ActionContestPackageExport, ActionContestLeaderboardReveal,
 	ActionContestMonitorView, ActionContestMonitorExport, ActionContestResultsExport,

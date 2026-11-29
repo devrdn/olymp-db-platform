@@ -167,6 +167,15 @@ func TestEveryChangeIsRecordedInsideItsTransaction(t *testing.T) {
 			})
 			return err
 		}},
+		{"ApplyRejudge", func() error {
+			scope := contests.RejudgeScope{ContestID: c.ID, AllRegistrations: true, AllQuestions: true}
+			plan, err := f.Service.PreviewRejudge(ctx, contests.RejudgeCommand{Scope: scope})
+			if err != nil {
+				return err
+			}
+			_, err = f.Service.ApplyRejudge(ctx, contests.RejudgeCommand{ActorID: actor, Scope: scope, PlanDigest: plan.Digest})
+			return err
+		}},
 		{"DisqualifyParticipant", func() error {
 			return f.Service.DisqualifyParticipant(ctx, actor, c.ID, rival.ID)
 		}},

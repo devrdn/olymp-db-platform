@@ -38,6 +38,7 @@
     "contest.question_delete",
     "contest.question_reorder",
     "contest.answers_change",
+    "contest.rejudge",
     "contest.manager_grant",
     "contest.manager_revoke",
     "contest.schema_notes_change",

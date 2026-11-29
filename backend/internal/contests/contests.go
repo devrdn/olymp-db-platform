@@ -363,6 +363,12 @@ func (c Contest) Ended() bool {
 	return c.Status == StatusFinished || c.Status == StatusArchived
 }
 
+// Rejudgeable reports whether the contest's stored answers may be regraded:
+// while it runs or once it has finished.
+func (c Contest) Rejudgeable() bool {
+	return c.Status == StatusRunning || c.Status == StatusFinished
+}
+
 // SequentialActive reports whether sequential progression (§6.1.1) governs
 // this contest; it means nothing in single-question mode. Every sequential
 // check uses this method so the rule lives in one place.
@@ -603,6 +609,8 @@ type Repository interface {
 	// LockContest takes an exclusive lock on the contest row until the
 	// transaction ends. It serialises GrantManager against Enroll and
 	// AddParticipants so staff and roster checks cannot interleave and make a
-	// manager a participant. Must run inside a unit of work; refuses otherwise.
+	// manager a participant, and it makes the edits of a contest's content
+	// and a rejudge of its answers take turns. Must run inside a unit of
+	// work; refuses otherwise.
 	LockContest(ctx context.Context, id uuid.UUID) error
 }

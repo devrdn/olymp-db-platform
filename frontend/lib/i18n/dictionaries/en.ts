@@ -2349,6 +2349,7 @@ const en = {
       "contest.question_delete": "Deleted a question",
       "contest.question_reorder": "Reordered the questions",
       "contest.answers_change": "Changed the reference answers",
+      "contest.rejudge": "Rejudged the stored answers",
       "contest.package_export": "Exported the contest package",
       "contest.leaderboard_reveal": "Revealed the final standings",
       "contest.monitor_view": "Viewed participants' activity",
@@ -2898,7 +2899,15 @@ const en = {
     registration_busy:
       "Your answer could not be recorded just now. Try again in a moment.",
     rejudge_busy:
-      "Participants are answering right now. Try the rejudge again in a moment.",
+      "The rejudge could not be carried out just now, most likely because participants are answering. Try it again in a moment.",
+    rejudge_scope_too_large:
+      "This rejudge covers too much at once. One rejudge can name up to {rejudgeMaxRegistrations} participants and {rejudgeMaxQuestions} questions, read up to {rejudgeMaxSubmissions} answers and change up to {rejudgeMaxChanges} of them. Rejudge fewer questions or participants at a time.",
+    rejudge_losses_unconfirmed:
+      "This rejudge takes points away from participants. Confirm that you understand this to apply it.",
+    rejudge_not_available:
+      "A contest can be rejudged only while it is running or after it has finished.",
+    rejudge_plan_changed:
+      "What this rejudge would change is no longer what the preview showed: an answer arrived, or the contest was saved. Nothing was changed. See what it would change now before you apply again.",
     question_not_open:
       "This contest answers questions in order. Answer the earlier one first.",
     too_many_connections:

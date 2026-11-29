@@ -21,6 +21,10 @@ const lockNotAvailable = "55P03"
 // a cancel request.
 const queryCanceled = "57014"
 
+// deadlockDetected is the SQLSTATE of the transaction PostgreSQL ends to
+// break a deadlock.
+const deadlockDetected = "40P01"
+
 // foreignKeyViolation is the SQLSTATE for a row naming a missing parent.
 const foreignKeyViolation = "23503"
 

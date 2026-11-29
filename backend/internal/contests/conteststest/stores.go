@@ -43,6 +43,9 @@ type Contests struct {
 	registrations *Registrations
 	// policies backs Contest.SQLMode; see ModesFrom.
 	policies *Policies
+	// OnLock runs inside LockContest once the contest is found, standing in
+	// for a writer that committed while the caller waited for the lock.
+	OnLock func()
 }
 
 var _ contests.Repository = (*Contests)(nil)
@@ -461,6 +464,9 @@ func (r *Contests) LockContest(ctx context.Context, id uuid.UUID) error {
 	}
 	if _, ok := r.byID[id]; !ok {
 		return contests.ErrNotFound
+	}
+	if r.OnLock != nil {
+		r.OnLock()
 	}
 	return nil
 }
@@ -1362,24 +1368,13 @@ func (r *Submissions) Insert(_ context.Context, req contests.SubmissionRequest) 
 		AttemptNo:      len(existing) + 1,
 		Value:          req.Value,
 		IsCorrect:      req.IsCorrect,
-		PointsAwarded:  pointsAwarded(req, len(existing)),
 		SubmittedAt:    now,
+	}
+	if req.IsCorrect {
+		s.PointsAwarded = contests.AwardedPoints(req.Points, req.PenaltyPerAttempt, len(existing))
 	}
 	r.byKey[key] = append(existing, s)
 	return s, nil
-}
-
-// pointsAwarded mirrors the real statement: nothing for a wrong answer, else
-// the face value minus the penalty for priorAttempts, floored at zero.
-func pointsAwarded(req contests.SubmissionRequest, priorAttempts int) int {
-	if !req.IsCorrect {
-		return 0
-	}
-	awarded := req.Points - priorAttempts*req.PenaltyPerAttempt
-	if awarded < 0 {
-		awarded = 0
-	}
-	return awarded
 }
 
 // SequentialProgress is an in-memory contests.SequentialGate derived from the

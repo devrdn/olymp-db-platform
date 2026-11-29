@@ -4,8 +4,9 @@ package contests
 // rule 1). internal/api answers each from its error table; tests keep the
 // source, this list and the table in step.
 //
-// ErrNotPublishable arrives wrapped in *NotPublishableError; the table answers
-// the sentinel. ErrAttemptConflict is an invariant broken and left off, as
+// ErrNotPublishable arrives wrapped in *NotPublishableError and
+// ErrRejudgePlanChanged in *RejudgePlanChangedError; the table answers the
+// sentinels. ErrAttemptConflict is an invariant broken and left off, as
 // TestEveryExportedErrorIsListed records.
 func Errors() []error {
 	return []error{
@@ -23,6 +24,7 @@ func Errors() []error {
 		ErrRosterTooLarge, ErrQueryTooLong,
 		ErrAnswerTooLong, ErrNotAChoice, ErrQuestionClosed,
 		ErrQuestionNotOpen, ErrRegistrationBusy, ErrRejudgeBusy,
+		ErrRejudgeScopeTooLarge, ErrRejudgeLossesUnconfirmed, ErrRejudgeNotAvailable, ErrRejudgePlanChanged,
 		ErrBonusNeedsPoints, ErrVisibilityNeedsInviteOnly,
 	}
 }

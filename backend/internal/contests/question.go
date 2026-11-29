@@ -196,7 +196,7 @@ func (q Question) CorrectChoices() int {
 	n := 0
 	for _, id := range q.ChoiceIDs {
 		for _, a := range q.Answers {
-			if ok, err := matchAnswer(a, id); err == nil && ok {
+			if matches, err := answerMatcher(a); err == nil && matches(id) {
 				n++
 				break
 			}

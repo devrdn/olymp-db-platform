@@ -286,6 +286,14 @@ func awardablePoints(q Question, c Contest) int {
 	return q.Points
 }
 
+// AwardedPoints is what a correct answer is worth after earlier attempts
+// already made: face less penalty for each of them, never less than nothing
+// (§6.1.1). SubmissionRepository.Insert computes the same in its statement
+// when the answer is made; a rejudge computes it here.
+func AwardedPoints(face, penalty, earlier int) int {
+	return max(0, face-penalty*earlier)
+}
+
 // bonusCredit is how many penalty points a correct answer to q may remove:
 // its points if it is a bonus in a points contest, else none.
 func bonusCredit(q Question, c Contest) int {
@@ -302,9 +310,12 @@ func bonusCredit(q Question, c Contest) int {
 // penalty (§8, §6.1.1). It returns the question as read under the lock, for
 // the outcome's attempt limits.
 //
-// The lock is what a rejudge takes on the same registration, so an answer is
-// written either before the rejudge, and the rejudge regrades it, or after,
-// and it is graded by the new answers.
+// The lock is what a rejudge takes on every registration with an answer in
+// its scope, so an answer of such a registration is written either before the
+// rejudge, and the rejudge regrades it, or after, and it is graded by the new
+// answers. A registration's first answer in scope is not waited for: it keeps
+// the grade of the answers read here, which are the new ones unless they were
+// edited after this read and the rejudge locked before this commit.
 func (s *Service) submitOnce(ctx context.Context, cmd SubmitCommand, registrationID uuid.UUID, deadline time.Time) (Submission, Question, error) {
 	var (
 		result Submission
@@ -318,7 +329,7 @@ func (s *Service) submitOnce(ctx context.Context, cmd SubmitCommand, registratio
 		if q, err = s.questionOf(ctx, cmd.Contest.ID, cmd.QuestionID); err != nil {
 			return err
 		}
-		correct := s.grade(ctx, q, cmd.Value)
+		correct := s.grader(ctx, q)(cmd.Value)
 		points := awardablePoints(q, cmd.Contest)
 		result, err = s.submissions.Insert(ctx, SubmissionRequest{
 			RegistrationID:    registrationID,
@@ -343,46 +354,51 @@ func (s *Service) submitOnce(ctx context.Context, cmd SubmitCommand, registratio
 	return result, q, err
 }
 
-// matchAnswer reports whether value satisfies one reference answer, by its
-// match_kind (§6).
+// answerMatcher is one reference answer as a test of a value, by its
+// match_kind (§6), with its pattern compiled once.
 //
 // A pattern is anchored to the whole answer (compileAnswerPattern), so it is
-// matched against value with only the ends trimmed; otherwise a stray space or
-// pasted newline would decide right and wrong. Go's regexp is RE2, linear in
-// the input, so maxAnswerRunes is the only bound regex matching needs.
-func matchAnswer(a Answer, value string) (bool, error) {
+// matched against the value with only the ends trimmed; otherwise a stray
+// space or pasted newline would decide right and wrong. Go's regexp is RE2,
+// linear in the value, which maxAnswerRunes bounds, but by a factor the
+// pattern sets: a counted repetition can cost milliseconds a value. One
+// answer being submitted pays that once, under its rate limit; a rejudge,
+// which matches every stored answer, bounds its grading by time.
+func answerMatcher(a Answer) (func(value string) bool, error) {
 	switch a.MatchKind {
 	case MatchExact:
-		return value == a.Value, nil
+		return func(value string) bool { return value == a.Value }, nil
 	case MatchExactCI:
-		return strings.EqualFold(value, a.Value), nil
+		return func(value string) bool { return strings.EqualFold(value, a.Value) }, nil
 	case MatchRegex:
 		re, err := compileAnswerPattern(a.Value)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
-		return re.MatchString(strings.TrimSpace(value)), nil
+		return func(value string) bool { return re.MatchString(strings.TrimSpace(value)) }, nil
 	default:
 		// Answer.Validate refuses any other kind; treating an unknown one as
 		// a match would score a row nobody validated.
-		return false, nil
+		return func(string) bool { return false }, nil
 	}
 }
 
-// grade reports whether value matches any reference answer of q; several rows
-// per question cover spelling variants.
+// grader is q's reference answers as one test of a value: whether it matches
+// any of them; several rows per question cover spelling variants. An answer
+// graded when it is made and a stored one a rejudge regrades both go through
+// it. The patterns are compiled here, once for as many values as the caller
+// has, and a caller keeps the grader no longer than one operation: an answer
+// compiles a handful of short patterns in microseconds next to its database
+// round trips, and the reference answers can change between two operations.
 //
-// Patterns are not cached: recompiling a handful of short patterns costs
-// microseconds next to a submission's database round trips, and a rejudge can
-// replace the answers between two submissions.
-//
-// A pattern that fails to compile (Validate already rejects these) counts as no
-// match rather than a 500 for everyone reaching the question. It is logged by
-// identifier only, never the pattern, so a reference answer never reaches a
-// log.
-func (s *Service) grade(ctx context.Context, q Question, value string) bool {
+// A pattern that fails to compile (Validate already rejects these) counts as
+// no match rather than a 500 for everyone reaching the question. It is logged
+// by identifier only, never the pattern, so a reference answer never reaches
+// a log.
+func (s *Service) grader(ctx context.Context, q Question) func(value string) bool {
+	matchers := make([]func(string) bool, 0, len(q.Answers))
 	for _, a := range q.Answers {
-		ok, err := matchAnswer(a, value)
+		matches, err := answerMatcher(a)
 		if err != nil {
 			if s.log != nil {
 				s.log.ErrorContext(ctx, "a reference answer's pattern does not compile",
@@ -390,9 +406,14 @@ func (s *Service) grade(ctx context.Context, q Question, value string) bool {
 			}
 			continue
 		}
-		if ok {
-			return true
-		}
+		matchers = append(matchers, matches)
 	}
-	return false
+	return func(value string) bool {
+		for _, matches := range matchers {
+			if matches(value) {
+				return true
+			}
+		}
+		return false
+	}
 }
