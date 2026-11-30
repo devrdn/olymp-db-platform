@@ -8,10 +8,13 @@ import type { Scoring } from "@/lib/api/contests";
 import type { ResultsRow } from "@/lib/api/results";
 import type { Dictionary } from "@/lib/i18n/dictionary";
 
-import { ResultsList, ResultsListRow, useRowToggle, useVisibleRows } from "../results-list";
+import { ResultsList, ResultsListRow, useRowToggle, useVisibleRows, type ResultsDict } from "../results-list";
 import { everyoneSelection, prizeSelection } from "../results-selection";
 import { ResultsToolbar } from "../results-toolbar";
 import { signedDelta, type RowMark, type RowOutcome } from "./outcomes";
+
+/** The words the table reads: the results list's and the rejudge screen's. */
+export type RejudgeTableDict = ResultsDict & { workspace: Pick<Dictionary["workspace"], "rejudge"> };
 
 const MARK_TONE: Record<RowMark, string> = { loses: "text-bad", gains: "text-good", changes: "text-ink-3" };
 
@@ -39,7 +42,7 @@ export function RejudgeTable({
   outcomes?: ReadonlyMap<string, RowOutcome>;
   /** False under ICPC: the after column shows the mark alone. */
   showPoints: boolean;
-  dict: Dictionary;
+  dict: RejudgeTableDict;
 }) {
   const t = dict.leaderboard.export;
   const p = dict.workspace.rejudge.participants;
@@ -120,7 +123,8 @@ const RejudgeRow = memo(function RejudgeRow({
   withAfter,
   dict,
   ...rest
-}: Omit<ComponentProps<typeof ResultsListRow>, "withTrailing" | "trailing" | "checkboxClassName"> & {
+}: Omit<ComponentProps<typeof ResultsListRow>, "withTrailing" | "trailing" | "checkboxClassName" | "dict"> & {
+  dict: RejudgeTableDict;
   withAfter: boolean;
   outcome: RowOutcome | undefined;
   showPoints: boolean;

@@ -19,9 +19,9 @@ export function wireResultsRow(id: string, name: string, login: string, override
   };
 }
 
-/** The contest's results as a results screen reads them, around the given wire rows. */
-export function results(rows: ReturnType<typeof wireResultsRow>[], scoring: Scoring = "points"): ResultsReport {
-  return resultsReportSchema.parse({
+/** The contest's results as the API writes them, around the given wire rows. */
+export function wireResults(rows: ReturnType<typeof wireResultsRow>[], scoring: Scoring = "points") {
+  return {
     contest: {
       id: "f767af3b-f135-40d2-a3a6-82d368de1004",
       titles: { en: "Olympiad" },
@@ -41,5 +41,10 @@ export function results(rows: ReturnType<typeof wireResultsRow>[], scoring: Scor
     questions: [],
     rows,
     fingerprint: "0a1b2c3d",
-  });
+  };
+}
+
+/** The same results as a results screen reads them. */
+export function results(rows: ReturnType<typeof wireResultsRow>[], scoring: Scoring = "points"): ResultsReport {
+  return resultsReportSchema.parse(wireResults(rows, scoring));
 }

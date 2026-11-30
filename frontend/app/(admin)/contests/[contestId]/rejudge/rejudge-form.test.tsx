@@ -3,18 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 // The real action imports `next/headers`; the form is tested against what it answers.
-const { rejudgeAction, request } = vi.hoisted(() => ({ rejudgeAction: vi.fn(), request: vi.fn() }));
+const { rejudgeAction } = vi.hoisted(() => ({ rejudgeAction: vi.fn() }));
 vi.mock("./actions", () => ({ rejudgeAction }));
-// The participant search, behind the picker.
-vi.mock("@/lib/api/client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api/client")>()),
-  request,
-}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
+import type { ResultsRow } from "@/lib/api/results";
 import { getDictionary, type Dictionary } from "@/lib/i18n/dictionary";
-import { fill, isolate } from "@/lib/i18n/fill";
+import { fill } from "@/lib/i18n/fill";
 
+import type { ResultsPreviewResult } from "../results";
+import { results as report, wireResultsRow } from "../results-test-fixtures";
 import { RejudgeForm } from "./rejudge-form";
 import { CONTEST, QUESTION_1, QUESTION_2, REGISTRATION, plan, wireChange } from "./test-fixtures";
 
@@ -25,13 +23,32 @@ beforeAll(async () => {
 
 beforeEach(() => {
   rejudgeAction.mockReset();
-  request.mockReset();
 });
 
 const t = () => dict.workspace.rejudge;
+const p = () => dict.workspace.rejudge.participants;
 const ALL = { registrations: "all", questions: "all" } as const;
 
-function renderForm(initialQuestion?: string, { running = true }: { running?: boolean } = {}) {
+const SECOND = "44444444-4444-4444-4444-444444444444";
+const THIRD = "55555555-5555-5555-5555-555555555555";
+
+/** Three registrations; the plan's changes are all of the first one's. */
+function threeRows(): ResultsRow[] {
+  return report([
+    wireResultsRow(REGISTRATION, "Maria Ceban", "mceban", { place: 1, points: 180 }),
+    wireResultsRow(SECOND, "Petr Petrov", "petrov", { place: 2, points: 120 }),
+    wireResultsRow(THIRD, "Elena Cojocaru", "ecojocaru", { place: 3, points: 90 }),
+  ]).rows;
+}
+
+function ok(rows: ResultsRow[] = threeRows()): ResultsPreviewResult {
+  return { kind: "ok", report: { ...report([]), rows } };
+}
+
+function renderForm(
+  initialQuestion?: string,
+  { running = true, results = ok() }: { running?: boolean; results?: ResultsPreviewResult } = {},
+) {
   render(
     <RejudgeForm
       contestId={CONTEST}
@@ -42,11 +59,11 @@ function renderForm(initialQuestion?: string, { running = true }: { running?: bo
       ]}
       showPoints
       initialQuestion={initialQuestion}
+      results={results}
       locale="en"
       dict={{
-        rejudge: dict.workspace.rejudge,
-        picker: dict.workspace.people.picker,
-        reload: dict.workspace.reload,
+        leaderboard: dict.leaderboard,
+        workspace: { rejudge: dict.workspace.rejudge, reload: dict.workspace.reload },
         errors: dict.errors,
       }}
     />,
@@ -60,8 +77,9 @@ function lastSent(): FormData {
 
 const preview = () => screen.getByRole("button", { name: t().preview });
 const apply = () => screen.getByRole("button", { name: t().apply });
-const confirmation = (n: number) =>
-  screen.getByRole("checkbox", { name: fill(n === 1 ? t().confirm.one : t().confirm.other, { n }) });
+const confirmName = (n: number) => fill(n === 1 ? t().confirm.one : t().confirm.other, { n });
+const confirmation = (n: number) => screen.getByRole("checkbox", { name: confirmName(n) });
+const rowOf = (name: string) => screen.getByText(name).closest("li") as HTMLElement;
 
 async function previewed(user: ReturnType<typeof userEvent.setup>, answer: object) {
   rejudgeAction.mockResolvedValueOnce(answer);
@@ -187,14 +205,14 @@ describe("the apply", () => {
     });
 
     expect(await screen.findByRole("button", { name: t().apply })).toBeEnabled();
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: confirmName(1) })).toBeNull();
   });
 
   test("refused because the plan changed, swaps in the plan as it is now and asks again", async () => {
     const user = userEvent.setup();
     renderForm();
     await previewed(user, { ok: true, plan: plan(), scope: ALL });
-    await user.click(await screen.findByRole("checkbox"));
+    await user.click(await screen.findByRole("checkbox", { name: confirmName(1) }));
 
     rejudgeAction.mockResolvedValueOnce({
       code: "rejudge_plan_changed",
@@ -226,7 +244,7 @@ describe("the apply", () => {
     const user = userEvent.setup();
     renderForm();
     await previewed(user, { ok: true, plan: plan(), scope: ALL });
-    await user.click(await screen.findByRole("checkbox"));
+    await user.click(await screen.findByRole("checkbox", { name: confirmName(1) }));
 
     rejudgeAction.mockResolvedValueOnce({ code: "rejudge_busy" });
     await user.click(apply());
@@ -241,7 +259,7 @@ describe("the apply", () => {
     const user = userEvent.setup();
     renderForm();
     await previewed(user, { ok: true, plan: plan(), scope: ALL });
-    await user.click(await screen.findByRole("checkbox"));
+    await user.click(await screen.findByRole("checkbox", { name: confirmName(1) }));
 
     rejudgeAction.mockResolvedValueOnce({ code: "contest_changed" });
     await user.click(apply());
@@ -257,7 +275,7 @@ describe("the apply", () => {
     const user = userEvent.setup();
     renderForm();
     await previewed(user, { ok: true, plan: plan(), scope: ALL });
-    await user.click(await screen.findByRole("checkbox"));
+    await user.click(await screen.findByRole("checkbox", { name: confirmName(1) }));
 
     rejudgeAction.mockResolvedValueOnce({ code: "rejudge_plan_changed" });
     await user.click(apply());
@@ -272,7 +290,7 @@ describe("the apply", () => {
     const user = userEvent.setup();
     renderForm();
     await previewed(user, { ok: true, plan: plan(), scope: ALL });
-    await user.click(await screen.findByRole("checkbox"));
+    await user.click(await screen.findByRole("checkbox", { name: confirmName(1) }));
 
     rejudgeAction.mockResolvedValueOnce({ code: "rejudge_not_available" });
     await user.click(apply());
@@ -287,7 +305,7 @@ describe("the apply", () => {
     const user = userEvent.setup();
     renderForm();
     await previewed(user, { ok: true, plan: plan(), scope: ALL });
-    await user.click(await screen.findByRole("checkbox"));
+    await user.click(await screen.findByRole("checkbox", { name: confirmName(1) }));
 
     rejudgeAction.mockResolvedValueOnce({ ok: true, plan: plan(), scope: ALL, applied: true });
     await user.click(apply());
@@ -298,7 +316,7 @@ describe("the apply", () => {
   });
 });
 
-describe("the scope", () => {
+describe("the questions", () => {
   test("preselects the question the editor linked to", async () => {
     const user = userEvent.setup();
     renderForm(QUESTION_2);
@@ -317,7 +335,7 @@ describe("the scope", () => {
     expect(lastSent().getAll("questions")).toEqual([QUESTION_2]);
   });
 
-  test("cannot be previewed while a chosen axis names nothing", async () => {
+  test("cannot be previewed while the chosen questions name nothing", async () => {
     const user = userEvent.setup();
     renderForm();
 
@@ -327,10 +345,6 @@ describe("the scope", () => {
 
     await user.click(screen.getByRole("button", { name: fill(t().questions.chip, { n: 1 }) }));
     expect(preview()).toBeEnabled();
-
-    await user.click(screen.getByRole("radio", { name: t().participants.axis.chosen }));
-    expect(preview()).toBeDisabled();
-    expect(screen.getByText(t().participants.none)).toBeInTheDocument();
   });
 
   test("changed after a preview, hides the plan until it is previewed again", async () => {
@@ -350,27 +364,108 @@ describe("the scope", () => {
     await user.click(screen.getByRole("radio", { name: t().questions.axis.all }));
     expect(within(screen.getAllByRole("table")[0]).getByText("Ion Popescu")).toBeInTheDocument();
   });
+});
 
-  test("names the participants chosen one by one, and drops one removed", async () => {
-    const other = "55555555-5555-5555-5555-555555555555";
-    request.mockResolvedValue({
-      items: [
-        { registration_id: REGISTRATION, user_id: other, login: "ion", full_name: "Ion Popescu", status: "active", total_score: 0 },
-        { registration_id: other, user_id: REGISTRATION, login: "ana", full_name: "Ana Rusu", status: "active", total_score: 0 },
-      ],
-      total: 2,
-    });
+describe("the participants", () => {
+  test("everyone ticked previews with every registration", async () => {
     const user = userEvent.setup();
     renderForm();
 
-    await user.click(screen.getByRole("radio", { name: t().participants.axis.chosen }));
-    await user.type(screen.getByRole("combobox", { name: t().participants.search }), "o");
-    await user.click(await screen.findByText("Ion Popescu"));
-    await user.type(screen.getByRole("combobox", { name: t().participants.search }), "a");
-    await user.click(await screen.findByText("Ana Rusu"));
-    await user.click(screen.getByRole("button", { name: fill(t().participants.removeNamed, { name: isolate("Ion Popescu") }) }));
+    expect(screen.getByText(p().everyoneNote)).toBeInTheDocument();
+    await previewed(user, { ok: true, plan: plan(), scope: ALL });
+
+    expect(lastSent().getAll("registrations")).toEqual(["all"]);
+  });
+
+  test("some rows ticked preview those registrations", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.click(screen.getByRole("checkbox", { name: "Petr Petrov" }));
+    await previewed(user, { ok: true, plan: plan(), scope: ALL });
+
+    expect(lastSent().getAll("registrations")).toEqual([REGISTRATION, THIRD]);
+  });
+
+  test("nothing ticked disables the preview", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.click(screen.getByRole("button", { name: dict.leaderboard.export.none }));
+
+    expect(preview()).toBeDisabled();
+    expect(screen.getByText(p().nobody)).toBeInTheDocument();
+  });
+
+  test("a contest nobody registered for leaves nothing to preview", () => {
+    renderForm(undefined, { results: ok([]) });
+
+    expect(screen.getByText(dict.leaderboard.export.empty)).toBeInTheDocument();
+    expect(preview()).toBeDisabled();
+    expect(screen.queryByText(p().nobody)).toBeNull();
+  });
+
+  test("more than the cap disables the preview", async () => {
+    const user = userEvent.setup();
+    const many = report(
+      Array.from({ length: 1002 }, (_, i) => wireResultsRow(`r${i}`, `Participant ${i}`, `p${i}`)),
+    ).rows;
+    renderForm(undefined, { results: ok(many) });
+    expect(preview()).toBeEnabled();
+
+    await user.click(screen.getByRole("checkbox", { name: "Participant 7" }));
+
+    expect(preview()).toBeDisabled();
+    expect(screen.getByText(p().full)).toBeInTheDocument();
+  }, 20_000);
+
+  test("a preview fills the after column", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    expect(screen.queryByText(p().after)).toBeNull();
 
     await previewed(user, { ok: true, plan: plan(), scope: ALL });
-    expect(lastSent().getAll("registrations")).toEqual([other]);
+
+    expect(await within(rowOf("Maria Ceban")).findByText(p().marks.loses)).toBeInTheDocument();
+    expect(within(rowOf("Petr Petrov")).queryByText(p().marks.loses)).toBeNull();
+  });
+
+  test("changing the ticks after a preview clears the after column", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await previewed(user, { ok: true, plan: plan(), scope: ALL });
+    await within(rowOf("Maria Ceban")).findByText(p().marks.loses);
+
+    await user.click(screen.getByRole("checkbox", { name: "Petr Petrov" }));
+
+    expect(screen.getByText(t().scopeChanged)).toBeInTheDocument();
+    expect(screen.queryAllByText(p().after)).toHaveLength(0);
+    expect(within(rowOf("Maria Ceban")).queryByText(p().marks.loses)).toBeNull();
+  });
+
+  test("an applied plan clears the after column", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await previewed(user, { ok: true, plan: plan(), scope: ALL });
+    await user.click(await screen.findByRole("checkbox", { name: confirmName(1) }));
+
+    rejudgeAction.mockResolvedValueOnce({ ok: true, plan: plan(), scope: ALL, applied: true });
+    await user.click(apply());
+
+    expect(await screen.findByText(t().applied)).toBeInTheDocument();
+    expect(screen.queryAllByText(p().after)).toHaveLength(0);
+    expect(within(rowOf("Maria Ceban")).queryByText(p().marks.loses)).toBeNull();
+  });
+
+  test("a refused table leaves a rejudge of everyone", async () => {
+    const user = userEvent.setup();
+    renderForm(undefined, { results: { kind: "refused", code: "results_too_many_rows" } });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(dict.errors.results_too_many_rows);
+    expect(screen.getByText(p().allOnly)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+
+    await previewed(user, { ok: true, plan: plan(), scope: ALL });
+    expect(lastSent().getAll("registrations")).toEqual(["all"]);
   });
 });

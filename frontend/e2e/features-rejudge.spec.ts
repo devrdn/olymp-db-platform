@@ -60,7 +60,7 @@ async function saveAndPreview(page: Page, question: QuestionRef): Promise<Locato
   await main.getByRole("link", { name: "Rejudge this question" }).click();
   await expect(page).toHaveURL(new RegExp(`/contests/${contestId()}/rejudge\\?question=${question.id}$`));
 
-  await expect(main.getByRole("radio", { name: "All participants" })).toBeChecked();
+  await expect(main.getByText(/^Everyone is ticked: /)).toBeVisible();
   await expect(main.getByRole("radio", { name: "Chosen questions" })).toBeChecked();
   await expect(main.getByRole("button", { name: /^Q\d+$/, pressed: true })).toHaveText([`Q${question.ord}`]);
   await main.getByRole("button", { name: "Preview", exact: true }).click();
@@ -132,7 +132,7 @@ test("an answer the reference answers missed is graded right once the organiser 
     });
     await expect(main.getByRole("region", { name: /^Losing:/ })).toHaveCount(0);
     // Nobody loses, so nothing asks to be accepted first.
-    await expect(main.getByRole("checkbox")).toHaveCount(0);
+    await expect(main.getByRole("checkbox", { name: /^I understand that / })).toHaveCount(0);
     await expect(main.getByRole("button", { name: "Apply rejudge" })).toBeEnabled();
     await capture(page, "staff-rejudge-gaining");
 

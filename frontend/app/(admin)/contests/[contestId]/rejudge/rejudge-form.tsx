@@ -1,9 +1,8 @@
 "use client";
 
-import { useId, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 
-import { ActionButton, ActionForm, ActionOutcome } from "@/components/product/action-form";
-import { Button } from "@/components/ui/button";
+import { ActionButton, ActionForm, ActionOutcome, FailureAlert } from "@/components/product/action-form";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Choices } from "@/components/ui/choices";
 import { InlineLink } from "@/components/ui/inline-link";
@@ -15,19 +14,20 @@ import type { RejudgeChange, RejudgePlan } from "@/lib/api/rejudge";
 import type { Locale } from "@/lib/i18n/config";
 import type { Dictionary } from "@/lib/i18n/dictionary";
 import type { ErrorSentences } from "@/lib/i18n/errors";
-import { fill, isolate } from "@/lib/i18n/fill";
+import { fill } from "@/lib/i18n/fill";
 import { plural } from "@/lib/i18n/plural";
 import { cn } from "@/lib/utils";
 
-import { PersonPicker, type Candidate } from "../person-picker";
 import { ReloadWhenChanged } from "../reload-when-changed";
+import type { ResultsPreviewResult } from "../results";
+import { everyoneSelection } from "../results-selection";
 import { rejudgeAction, type RejudgeState } from "./actions";
-import { sameScope, scopeFields, type RejudgeScope } from "./scope";
+import { rowOutcomes, type RowOutcome } from "./outcomes";
+import { RejudgeTable, type RejudgeTableDict } from "./rejudge-table";
+import { registrationsAxis, sameScope, scopeFields, type RejudgeAxis, type RejudgeScope } from "./scope";
 
-export type RejudgeDict = {
-  rejudge: Dictionary["workspace"]["rejudge"];
-  picker: Dictionary["workspace"]["people"]["picker"];
-  reload: string;
+export type RejudgeDict = RejudgeTableDict & {
+  workspace: Pick<Dictionary["workspace"], "rejudge" | "reload">;
   errors: ErrorSentences;
 };
 
@@ -51,8 +51,11 @@ function send(_previous: RejudgeState, form: FormData): Promise<RejudgeState> {
 
 /**
  * Whose answers to which questions a rejudge grades again, its preview and its
- * apply. The scope is chosen outside the form, whose hidden fields carry it, so
- * a preview that worked does not reset the choice.
+ * apply. The participants are ticked in a table of their scores inside the
+ * form, which shows a preview's effect on each row; the ticks and the
+ * questions are held here, outside the form's state, so a preview that worked
+ * does not reset them, and the form's hidden fields carry the scope. A table
+ * the API refused leaves a rejudge of everyone.
  */
 export function RejudgeForm({
   contestId,
@@ -60,6 +63,7 @@ export function RejudgeForm({
   questions,
   showPoints,
   initialQuestion,
+  results,
   locale,
   dict,
 }: {
@@ -71,38 +75,26 @@ export function RejudgeForm({
   showPoints: boolean;
   /** Preselected, from the question editor's link. */
   initialQuestion?: string;
+  /** Every registration with its standing, the rows to tick. */
+  results: ResultsPreviewResult;
   locale: Locale;
   dict: RejudgeDict;
 }) {
-  const t = dict.rejudge;
+  const t = dict.workspace.rejudge;
   const ids = useId();
-  const [everybody, setEverybody] = useState(true);
-  const [people, setPeople] = useState<Candidate[]>([]);
+  const rows = results.kind === "ok" ? results.report.rows : undefined;
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => everyoneSelection(rows ?? []));
   const [everyQuestion, setEveryQuestion] = useState(initialQuestion === undefined);
   const [chosenQuestions, setChosenQuestions] = useState<string[]>(initialQuestion ? [initialQuestion] : []);
 
   const scope: RejudgeScope = {
-    registrations: everybody ? "all" : people.map((person) => person.id),
+    registrations: rows ? registrationsAxis(selected, rows) : "all",
     questions: everyQuestion ? "all" : chosenQuestions,
   };
-  const ready = (everybody || people.length > 0) && (everyQuestion || chosenQuestions.length > 0);
+  const ready = namedIssue(scope.registrations) === undefined && (everyQuestion || chosenQuestions.length > 0);
 
   return (
     <div className="flex flex-col gap-8">
-      <fieldset className="flex flex-col gap-3">
-        <legend className="pb-2 font-mono text-label text-ink-3 uppercase">{t.participants.legend}</legend>
-        <Choices
-          name={`${ids}-participants`}
-          values={AXES}
-          labels={t.participants.axis}
-          initial="all"
-          onPick={(axis) => setEverybody(axis === "all")}
-        />
-        {everybody ? null : (
-          <ChosenPeople contestId={contestId} people={people} onChange={setPeople} dict={dict} />
-        )}
-      </fieldset>
-
       <fieldset className="flex flex-col gap-3">
         <legend className="pb-2 font-mono text-label text-ink-3 uppercase">{t.questions.legend}</legend>
         <Choices
@@ -154,75 +146,53 @@ export function RejudgeForm({
             showPoints={showPoints}
             locale={locale}
             dict={dict}
-          />
+          >
+            {(outcomes) => (
+              <fieldset className="flex flex-col gap-3">
+                <legend className="pb-2 font-mono text-label text-ink-3 uppercase">{t.participants.legend}</legend>
+                {results.kind === "refused" ? (
+                  <FailureAlert code={results.code} errors={dict.errors}>
+                    <p className="text-ink-2">{t.participants.allOnly}</p>
+                  </FailureAlert>
+                ) : (
+                  <>
+                    <RejudgeTable
+                      rows={results.report.rows}
+                      scoring={results.report.contest.scoring}
+                      selected={selected}
+                      onChange={setSelected}
+                      outcomes={outcomes}
+                      showPoints={showPoints}
+                      dict={dict}
+                    />
+                    <NamedIssue axis={scope.registrations} listed={results.report.rows.length} t={t} />
+                  </>
+                )}
+              </fieldset>
+            )}
+          </PlanPanel>
         )}
       </ActionForm>
     </div>
   );
 }
 
-/** The chosen participants, found one at a time, each removable. */
-function ChosenPeople({
-  contestId,
-  people,
-  onChange,
-  dict,
-}: {
-  contestId: string;
-  people: Candidate[];
-  onChange: (next: Candidate[]) => void;
-  dict: RejudgeDict;
-}) {
-  const t = dict.rejudge.participants;
-  const full = people.length >= REJUDGE_MAX_REGISTRATIONS;
+/**
+ * Why the ticked rows cannot be previewed: nothing ticked, or more named than
+ * one rejudge may name. Every row ticked is "all", which has no cap.
+ */
+function namedIssue(axis: RejudgeAxis): "nobody" | "full" | undefined {
+  if (axis === "all") return undefined;
+  if (axis.length === 0) return "nobody";
+  return axis.length > REJUDGE_MAX_REGISTRATIONS ? "full" : undefined;
+}
 
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="max-w-96">
-        <PersonPicker
-          id="rejudgeParticipant"
-          source="participants"
-          onPick={(person) => {
-            if (!people.some((chosen) => chosen.id === person.id)) onChange([...people, person]);
-          }}
-          disabled={full}
-          contestId={contestId}
-          label={t.search}
-          placeholder={t.placeholder}
-          helpText={full ? t.full : t.help}
-          searchingText={dict.picker.searching}
-          noResultsText={dict.picker.noResults}
-          searchFailedText={dict.picker.searchFailed}
-          changeText={dict.picker.change}
-          selectedTemplate={dict.picker.selected}
-        />
-      </div>
-
-      {people.length === 0 ? (
-        <p className="text-small text-ink-3">{t.none}</p>
-      ) : (
-        <ul className="flex flex-col border-t border-line">
-          {people.map((person) => (
-            <li key={person.id} className="flex items-baseline justify-between gap-3 border-b border-line py-1.5">
-              <span className="min-w-0">
-                <span className="text-row text-ink">{person.fullName}</span>{" "}
-                <span className="font-mono text-data text-ink-3">{person.login}</span>
-              </span>
-              <Button
-                type="button"
-                variant="quiet"
-                size="sm"
-                aria-label={fill(t.removeNamed, { name: isolate(person.fullName || person.login) })}
-                onClick={() => onChange(people.filter((chosen) => chosen.id !== person.id))}
-              >
-                {t.remove}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
+/** The sentence under the table for `namedIssue`; a table with no rows says it is empty itself. */
+function NamedIssue({ axis, listed, t }: { axis: RejudgeAxis; listed: number; t: Labels }) {
+  const issue = namedIssue(axis);
+  if (issue === "full") return <p className="max-w-body text-small text-warn">{t.participants.full}</p>;
+  if (issue === "nobody" && listed > 0) return <p className="text-small text-ink-3">{t.participants.nobody}</p>;
+  return null;
 }
 
 /** A plan on screen, and the scope it is of. */
@@ -254,6 +224,12 @@ function useShown(state: RejudgeState): Shown | undefined {
   return shown;
 }
 
+/**
+ * The form's contents: the participants, the preview and the plan it shows.
+ * `participants` is handed what the plan on screen does to each row, only
+ * while that plan is a preview of this very scope: once applied, the table's
+ * scores are already the new ones.
+ */
 function PlanPanel({
   state,
   scope,
@@ -264,6 +240,7 @@ function PlanPanel({
   showPoints,
   locale,
   dict,
+  children: participants,
 }: {
   state: RejudgeState;
   scope: RejudgeScope;
@@ -274,16 +251,21 @@ function PlanPanel({
   showPoints: boolean;
   locale: Locale;
   dict: RejudgeDict;
+  children: (outcomes: ReadonlyMap<string, RowOutcome> | undefined) => ReactNode;
 }) {
-  const t = dict.rejudge;
+  const t = dict.workspace.rejudge;
   const shown = useShown(state);
   // An applied plan stays as the record of what was written; any other is
   // shown only for the scope it was previewed for.
   const current = shown && (shown.applied || sameScope(shown.scope, scope)) ? shown : undefined;
   const [pressed, setPressed] = useState<"preview" | "apply">("preview");
+  // Kept between renders, or every memoized row of the table would render on every tick.
+  const outcomes = useMemo(() => (current && !current.applied ? rowOutcomes(current.plan) : undefined), [current]);
 
   return (
     <>
+      {participants(outcomes)}
+
       <div className="flex flex-col gap-2">
         <ActionButton
           name="intent"
@@ -301,7 +283,7 @@ function PlanPanel({
             <p className="text-ink-2">{t.previewAgain}</p>
           ) : null}
         </ActionOutcome>
-        <ReloadWhenChanged label={dict.reload} />
+        <ReloadWhenChanged label={dict.workspace.reload} />
         {shown && !current ? <p className="max-w-body text-small text-warn">{t.scopeChanged}</p> : null}
       </div>
 
