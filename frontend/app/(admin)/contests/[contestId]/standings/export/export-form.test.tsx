@@ -19,7 +19,7 @@ const { fetchResultsAction, downloadResultsCsv, fetchResultsReport, makeResultsP
     saveBlob: vi.fn(),
     pdfModule: { evaluated: false },
   }));
-vi.mock("./actions", () => ({ fetchResultsAction }));
+vi.mock("../../results", () => ({ fetchResultsAction }));
 vi.mock("./requests", () => ({ downloadResultsCsv, fetchResultsReport }));
 vi.mock("./pdf/make-results-pdf", () => {
   pdfModule.evaluated = true;

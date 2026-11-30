@@ -12,7 +12,7 @@ import {
   rangeSelection,
   selectedInOrder,
   toggled,
-} from "./selection";
+} from "./results-selection";
 
 function row(id: string, over: Partial<ResultsRow> = {}): ResultsRow {
   return {

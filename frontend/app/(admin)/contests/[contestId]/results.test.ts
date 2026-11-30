@@ -8,7 +8,7 @@ vi.mock("@/lib/api/server", async (importOriginal) => ({
 
 import { ApiError } from "@/lib/api/client";
 
-import { fetchResultsAction } from "./actions";
+import { fetchResultsAction } from "./results";
 
 const contestId = "11111111-1111-1111-1111-111111111111";
 

@@ -19,12 +19,12 @@ import type { Dictionary } from "@/lib/i18n/dictionary";
 import { fill } from "@/lib/i18n/fill";
 import { cn } from "@/lib/utils";
 
-import { fetchResultsAction } from "./actions";
+import { fetchResultsAction } from "../../results";
 import { ParticipantList } from "./participant-list";
 import type { ResultsPdfTexts } from "./pdf/results-document";
 import { exportBody, protocolAvailable, resultsFileName, type ExportKind } from "./request";
 import { downloadResultsCsv, fetchResultsReport } from "./requests";
-import { initialSelection, keptOnRefresh, selectedInOrder } from "./selection";
+import { initialSelection, keptOnRefresh, selectedInOrder } from "../../results-selection";
 
 const KINDS: readonly ExportKind[] = ["csv", "table", "protocol"];
 

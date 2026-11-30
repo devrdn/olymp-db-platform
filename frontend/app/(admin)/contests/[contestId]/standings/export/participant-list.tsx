@@ -19,7 +19,7 @@ import {
   prizeSelection,
   rangeSelection,
   toggled,
-} from "./selection";
+} from "../../results-selection";
 
 /**
  * Who a results export carries: a place range, quick picks, a search and a
