@@ -1185,6 +1185,11 @@ const en = {
         remove: "Remove",
         removeNamed: "Remove {name} from the list",
         full: "One rejudge names at most {rejudgeMaxRegistrations} participants. To rejudge more, choose all of them.",
+        everyone: "Everyone",
+        everyoneNote: "Everyone is ticked: the rejudge also covers anyone who registers after this table was loaded.",
+        tickShown: "Tick every row shown",
+        after: "After preview",
+        marks: { loses: "loses", gains: "gains", changes: "changes" },
       },
       questions: {
         legend: "Questions",

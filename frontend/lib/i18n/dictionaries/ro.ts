@@ -1072,6 +1072,11 @@ const ro = {
         remove: "Eliminați",
         removeNamed: "Eliminați {name} din listă",
         full: "O recalculare poate numi cel mult {rejudgeMaxRegistrations} de participanți. Pentru a recalcula mai mulți, alegeți-i pe toți.",
+        everyone: "Toți",
+        everyoneNote: "Toți sunt bifați: reevaluarea îi cuprinde și pe cei care se înscriu după încărcarea acestui tabel.",
+        tickShown: "Bifează toate rândurile afișate",
+        after: "După previzualizare",
+        marks: { loses: "pierde", gains: "câștigă", changes: "se schimbă" },
       },
       questions: {
         legend: "Întrebări",
