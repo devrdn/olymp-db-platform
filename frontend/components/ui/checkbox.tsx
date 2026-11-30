@@ -1,3 +1,5 @@
+"use client";
+
 import * as React from "react";
 import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
 import { Check, Minus } from "lucide-react";
@@ -10,16 +12,29 @@ import { cn } from "@/lib/utils";
  * `invisible`, so the mark appears the instant `checked` does instead of
  * waiting on the primitive's transition. On a coarse pointer a transparent
  * pseudo-element widens the press to 44px without moving the box.
+ *
+ * Always controlled. Its hidden native input defaults to `checked`, because a
+ * form's reset (ActionForm's, after a submission that worked) moves the input
+ * to its default without React seeing it: left at the mount's value, the next
+ * click would only move it back, and React would report no change.
  */
 function Checkbox({
   className,
   checked,
   indeterminate = false,
   ...props
-}: React.ComponentProps<typeof CheckboxPrimitive.Root> & { indeterminate?: boolean }) {
+}: Omit<React.ComponentProps<typeof CheckboxPrimitive.Root>, "checked" | "defaultChecked" | "inputRef"> & {
+  checked: boolean;
+  indeterminate?: boolean;
+}) {
+  const input = React.useRef<HTMLInputElement>(null);
+  React.useLayoutEffect(() => {
+    if (input.current) input.current.defaultChecked = checked;
+  }, [checked]);
   return (
     <CheckboxPrimitive.Root
       data-slot="checkbox"
+      inputRef={input}
       checked={checked}
       indeterminate={indeterminate}
       className={cn(
