@@ -15,6 +15,11 @@ export function allSelection(rows: readonly ResultsRow[]): Set<string> {
   return initialSelection(rows);
 }
 
+/** Every row, the disqualified included: a rejudge grades them too, where an export leaves them out. */
+export function everyoneSelection(rows: readonly ResultsRow[]): Set<string> {
+  return new Set(rows.map((row) => row.id));
+}
+
 export function prizeSelection(rows: readonly ResultsRow[]): Set<string> {
   return new Set(rows.filter((row) => row.prize !== null).map((row) => row.id));
 }

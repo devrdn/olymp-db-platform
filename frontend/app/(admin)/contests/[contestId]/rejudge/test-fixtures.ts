@@ -18,9 +18,15 @@ type WireChange = {
 };
 
 /** A changed pair as the API writes it. */
-export function wireChange(name: string, before: number, after: number, question = QUESTION_1): WireChange {
+export function wireChange(
+  name: string,
+  before: number,
+  after: number,
+  question = QUESTION_1,
+  registration = REGISTRATION,
+): WireChange {
   return {
-    registration_id: REGISTRATION,
+    registration_id: registration,
     participant_name: name,
     question_id: question,
     correct_before: before > 0,
