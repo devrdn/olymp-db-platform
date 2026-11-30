@@ -231,6 +231,9 @@ describe("the rejudge table", () => {
     expect(within(ivan).getByText("38")).toBeInTheDocument();
     expect(within(ivan).getByText("−4")).toBeInTheDocument();
     expect(within(ivan).getByText(p().marks.loses)).toHaveClass("text-bad");
+    // jsdom draws nothing: what keeps the longest locale's mark inside its track is the wrap.
+    expect(within(ivan).getByTestId("trailing")).toHaveClass("flex-wrap");
+    expect(within(ivan).getByText(p().marks.loses)).toHaveClass("whitespace-nowrap");
 
     const ana = rowOf("Ana Popescu");
     expect(within(ana).queryByText(p().marks.loses)).not.toBeInTheDocument();

@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 
 import { ReloadWhenChanged } from "../reload-when-changed";
 import type { ResultsPreviewResult } from "../results";
-import { everyoneSelection } from "../results-selection";
+import { everyoneKeptOnRefresh, everyoneSelection } from "../results-selection";
 import { rejudgeAction, type RejudgeState } from "./actions";
 import { rowOutcomes, type RowOutcome } from "./outcomes";
 import { RejudgeTable, type RejudgeTableDict } from "./rejudge-table";
@@ -84,6 +84,13 @@ export function RejudgeForm({
   const ids = useId();
   const rows = results.kind === "ok" ? results.report.rows : undefined;
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => everyoneSelection(rows ?? []));
+  // The page reloads the rows after every apply and on a reload of a changed
+  // contest; the ticks follow them in the same render.
+  const [ticksOf, setTicksOf] = useState(rows);
+  if (rows !== ticksOf) {
+    setTicksOf(rows);
+    setSelected(everyoneKeptOnRefresh(selected, ticksOf ?? [], rows ?? []));
+  }
   const [everyQuestion, setEveryQuestion] = useState(initialQuestion === undefined);
   const [chosenQuestions, setChosenQuestions] = useState<string[]>(initialQuestion ? [initialQuestion] : []);
 

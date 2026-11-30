@@ -57,6 +57,25 @@ export function keptOnRefresh(selected: ReadonlySet<string>, rows: readonly Resu
   return new Set([...selected].filter((id) => listed.has(id)));
 }
 
+/** Whether every listed row is ticked; never for an empty list, where nothing is. */
+export function everyRowTicked(selected: ReadonlySet<string>, rows: readonly ResultsRow[]): boolean {
+  return rows.length > 0 && rows.every((row) => selected.has(row.id));
+}
+
+/**
+ * The rejudge's ticks once the rows reload. Everyone ticked before (or nothing
+ * listed before, as on a table that was refused) is everyone again, so a
+ * registration that arrived since is covered as "all" promises; otherwise the
+ * ticks that are still listed.
+ */
+export function everyoneKeptOnRefresh(
+  selected: ReadonlySet<string>,
+  before: readonly ResultsRow[],
+  rows: readonly ResultsRow[],
+): Set<string> {
+  return before.length === 0 || everyRowTicked(selected, before) ? everyoneSelection(rows) : keptOnRefresh(selected, rows);
+}
+
 // Marks stripped after decomposition: Romanian comma-below and cedilla forms
 // (ș ş ț ţ), breve, circumflex, and the diaeresis that separates ё from е.
 function fold(text: string): string {

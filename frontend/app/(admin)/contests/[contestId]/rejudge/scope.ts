@@ -1,7 +1,7 @@
 import { isId } from "@/lib/api/ids";
 import type { ResultsRow } from "@/lib/api/results";
 
-import { selectedInOrder } from "../results-selection";
+import { everyRowTicked, selectedInOrder } from "../results-selection";
 
 /** What one axis of a rejudge covers, as both rejudge routes take it: every one, or the ones named. */
 export type RejudgeAxis = "all" | readonly string[];
@@ -32,8 +32,7 @@ export function scopeFromForm(form: FormData): RejudgeScope | undefined {
  * are listed, in row order.
  */
 export function registrationsAxis(selected: ReadonlySet<string>, rows: readonly ResultsRow[]): RejudgeAxis {
-  const ticked = selectedInOrder(selected, rows);
-  return rows.length > 0 && ticked.length === rows.length ? ALL : ticked;
+  return everyRowTicked(selected, rows) ? ALL : selectedInOrder(selected, rows);
 }
 
 /** Whether two scopes cover the same answers, whatever order each list was chosen in. */
