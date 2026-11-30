@@ -5,9 +5,9 @@ import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { ResultsRow } from "@/lib/api/results";
-import type { Dictionary } from "@/lib/i18n/dictionary";
 import { fill } from "@/lib/i18n/fill";
 
+import type { ResultsDict } from "./results-list";
 import { parsePlace, rangeSelection } from "./results-selection";
 
 /** A button that replaces the ticks with the rows it picks. */
@@ -38,7 +38,7 @@ export function ResultsToolbar({
   heading?: string;
   /** Said under the counter, and announced with it. */
   note?: ReactNode;
-  dict: Dictionary;
+  dict: ResultsDict;
 }) {
   const t = dict.leaderboard.export;
   const [from, setFrom] = useState("");

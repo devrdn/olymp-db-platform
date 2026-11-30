@@ -4,11 +4,13 @@ import { messageForCode } from "@/lib/i18n/errors";
 import { activeDictionary, activeLocale } from "@/lib/i18n/server";
 
 import { loadContest, loadContestResource } from "../contest";
+import { fetchResultsAction } from "../results";
 import { RejudgeForm } from "./rejudge-form";
 
 /**
  * Grading the stored answers again by the reference answers as they are now,
- * while the contest runs or once it has finished. `?question=` preselects the
+ * while the contest runs or once it has finished, for the participants ticked
+ * in the table of results read with the contest. `?question=` preselects the
  * question the editor's "Rejudge this question" came from.
  */
 export default async function RejudgePage(props: PageProps<"/contests/[contestId]/rejudge">) {
@@ -19,9 +21,11 @@ export default async function RejudgePage(props: PageProps<"/contests/[contestId
     activeDictionary(),
   ]);
 
-  const [contest, list] = await Promise.all([
+  // The results are read whatever the status, so the three reads stay parallel.
+  const [contest, list, results] = await Promise.all([
     loadContest(contestId),
     loadContestResource(contestId, "/questions", (payload) => questionListSchema.parse(payload)),
+    fetchResultsAction(contestId),
   ]);
   const t = dict.workspace.rejudge;
   const questions = list.items.map((question) => ({ id: question.id, ord: question.ord }));
@@ -42,11 +46,11 @@ export default async function RejudgePage(props: PageProps<"/contests/[contestId
           questions={questions}
           showPoints={showsPoints(contest.scoring)}
           initialQuestion={initialQuestion}
+          results={results}
           locale={locale}
           dict={{
-            rejudge: t,
-            picker: dict.workspace.people.picker,
-            reload: dict.workspace.reload,
+            leaderboard: dict.leaderboard,
+            workspace: { rejudge: t, reload: dict.workspace.reload },
             errors: dict.errors,
           }}
         />

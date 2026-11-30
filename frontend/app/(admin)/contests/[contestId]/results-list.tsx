@@ -21,6 +21,9 @@ import { cn } from "@/lib/utils";
 
 import { matchesSearch, toggled } from "./results-selection";
 
+/** The words a results list and its toolbar read, so a screen can hand them that slice alone. */
+export type ResultsDict = Pick<Dictionary, "leaderboard">;
+
 /** What a row is called: its name, else its login or address; a deleted account says so. */
 export function rowName(row: ResultsRow, names: Dictionary["leaderboard"]): string {
   return row.deleted ? names.deleted : row.fullName || row.login || row.email || names.deleted;
@@ -94,7 +97,7 @@ export function ResultsList({
   trailingHead?: string;
   icpc: boolean;
   prizes: boolean;
-  dict: Dictionary;
+  dict: ResultsDict;
   children: ReactNode;
 }) {
   const t = dict.leaderboard.export;
@@ -146,7 +149,7 @@ export const ResultsListRow = memo(function ResultsListRow({
   withTrailing?: boolean;
   trailing?: ReactNode;
   checkboxClassName?: string;
-  dict: Dictionary;
+  dict: ResultsDict;
 }) {
   const l = dict.leaderboard;
   const score = icpc ? row.penalty : row.points;
