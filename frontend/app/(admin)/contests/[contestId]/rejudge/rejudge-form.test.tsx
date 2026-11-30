@@ -447,6 +447,24 @@ describe("the participants", () => {
     expect(within(rowOf("Maria Ceban")).queryByText(p().marks.loses)).toBeNull();
   });
 
+  test("a row unticked for a preview ticks again with one click", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    const petr = () => screen.getByRole("checkbox", { name: "Petr Petrov" });
+    await user.click(petr());
+    await previewed(user, {
+      ok: true,
+      plan: plan(),
+      scope: { registrations: [REGISTRATION, THIRD], questions: "all" },
+    });
+    await within(rowOf("Maria Ceban")).findByText(p().marks.loses);
+
+    await user.click(petr());
+
+    expect(petr()).toBeChecked();
+    expect(screen.getByText(p().everyoneNote)).toBeInTheDocument();
+  });
+
   test("an applied plan clears the after column", async () => {
     const user = userEvent.setup();
     renderForm();
