@@ -4,7 +4,7 @@ import { isId } from "@/lib/api/ids";
 import { resultsReportSchema, type ResultsReport } from "@/lib/api/results";
 import { serverAction, serverRequest } from "@/lib/api/server";
 
-/** Shaped like the export's own browser reads (`./requests`), which the same dialog renders. */
+/** The results preview both the export dialog and the rejudge screen read, shaped like the export's own browser reads (`standings/export/requests`). */
 export type ResultsPreviewResult = { kind: "ok"; report: ResultsReport } | { kind: "refused"; code: string };
 
 /**

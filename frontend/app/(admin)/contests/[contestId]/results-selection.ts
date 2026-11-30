@@ -1,7 +1,7 @@
 import type { ResultsRow } from "@/lib/api/results";
 
 /**
- * Which registrations a results export carries. Every function returns a new
+ * How a results table's rows are ticked, for the export and the rejudge. Every function returns a new
  * set; a row's place decides a range, its id decides everything else, so a
  * tick survives a refresh that reorders or re-ranks the list.
  */

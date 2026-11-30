@@ -9,7 +9,7 @@ import { getDictionary } from "@/lib/i18n/dictionary";
 import { activeDictionary, activeLocale } from "@/lib/i18n/server";
 
 import { loadContest } from "../../contest";
-import { fetchResultsAction } from "./actions";
+import { fetchResultsAction } from "../../results";
 import { ExportForm } from "./export-form";
 import type { ResultsPdfTexts } from "./pdf/results-document";
 
