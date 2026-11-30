@@ -1,4 +1,7 @@
 import { isId } from "@/lib/api/ids";
+import type { ResultsRow } from "@/lib/api/results";
+
+import { selectedInOrder } from "../results-selection";
 
 /** What one axis of a rejudge covers, as both rejudge routes take it: every one, or the ones named. */
 export type RejudgeAxis = "all" | readonly string[];
@@ -21,6 +24,16 @@ export function scopeFromForm(form: FormData): RejudgeScope | undefined {
   const registrations = axisOf(form.getAll("registrations"));
   const questions = axisOf(form.getAll("questions"));
   return registrations && questions ? { registrations, questions } : undefined;
+}
+
+/**
+ * The registrations axis for the ticked rows. Every row ticked is "all", not the list of ids, so a
+ * registration that arrives after the table loaded is covered too; otherwise the ticked ids that
+ * are listed, in row order.
+ */
+export function registrationsAxis(selected: ReadonlySet<string>, rows: readonly ResultsRow[]): RejudgeAxis {
+  const ticked = selectedInOrder(selected, rows);
+  return rows.length > 0 && ticked.length === rows.length ? ALL : ticked;
 }
 
 /** Whether two scopes cover the same answers, whatever order each list was chosen in. */

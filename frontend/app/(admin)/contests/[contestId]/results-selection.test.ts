@@ -4,6 +4,7 @@ import type { ResultsRow } from "@/lib/api/results";
 
 import {
   allSelection,
+  everyoneSelection,
   initialSelection,
   keptOnRefresh,
   matchesSearch,
@@ -180,5 +181,16 @@ describe("parsePlace", () => {
 
   test("parsePlace refuses a number too large to be exact", () => {
     expect(parsePlace("99999999999999999999")).toBeNull();
+  });
+});
+
+describe("everyoneSelection", () => {
+  test("holds every id, the disqualified included", () => {
+    expect(ids(everyoneSelection(rows))).toEqual(["a", "b", "c", "d", "e", "x"]);
+    expect(ids(allSelection(rows))).not.toContain("x");
+  });
+
+  test("is empty for no rows", () => {
+    expect(everyoneSelection([]).size).toBe(0);
   });
 });
