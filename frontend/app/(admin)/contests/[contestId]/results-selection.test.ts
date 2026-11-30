@@ -4,7 +4,9 @@ import type { ResultsRow } from "@/lib/api/results";
 
 import {
   allSelection,
+  everyoneKeptOnRefresh,
   everyoneSelection,
+  everyRowTicked,
   initialSelection,
   keptOnRefresh,
   matchesSearch,
@@ -119,6 +121,41 @@ describe("keptOnRefresh", () => {
 
   test("refresh does not tick rows that arrived since the last load", () => {
     expect(ids(keptOnRefresh(new Set(["a"]), rows))).toEqual(["a"]);
+  });
+});
+
+describe("everyRowTicked", () => {
+  test("is true when every listed row is ticked, whatever else the set holds", () => {
+    expect(everyRowTicked(new Set([...everyoneSelection(rows), "gone"]), rows)).toBe(true);
+  });
+
+  test("is false when one row is not ticked", () => {
+    expect(everyRowTicked(new Set(["a", "b", "c", "d", "e"]), rows)).toBe(false);
+  });
+
+  test("is false for an empty list", () => {
+    expect(everyRowTicked(new Set(["a"]), [])).toBe(false);
+  });
+});
+
+describe("everyoneKeptOnRefresh", () => {
+  const before = rows.filter((r) => r.id !== "e");
+
+  test("everyone ticked before ticks everyone listed now, a newcomer included", () => {
+    expect(ids(everyoneKeptOnRefresh(everyoneSelection(before), before, rows))).toEqual(ids(everyoneSelection(rows)));
+  });
+
+  test("nothing listed before, as on a refused table, ticks everyone listed now", () => {
+    expect(ids(everyoneKeptOnRefresh(new Set(), [], rows))).toEqual(ids(everyoneSelection(rows)));
+  });
+
+  test("some ticked before keeps those still listed and ticks no newcomer", () => {
+    const after = rows.filter((r) => r.id !== "b");
+    expect(ids(everyoneKeptOnRefresh(new Set(["a", "b"]), before, after))).toEqual(["a"]);
+  });
+
+  test("nobody ticked before stays nobody", () => {
+    expect(ids(everyoneKeptOnRefresh(new Set(), before, rows))).toEqual([]);
   });
 });
 

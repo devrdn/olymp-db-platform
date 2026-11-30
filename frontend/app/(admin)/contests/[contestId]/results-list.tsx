@@ -72,8 +72,10 @@ const NUMBERS =
   "contents @max-md:col-start-2 @max-md:row-start-2 @max-md:flex @max-md:items-baseline @max-md:justify-end @max-md:gap-1.5";
 const SOLVED = "col-start-2 row-span-2 row-start-1 text-right";
 const SCORE = "col-start-3 row-span-2 row-start-1 text-right";
+// The cell spans the row's two lines, so what does not fit its track wraps
+// onto the second: an 8rem track cannot hold every locale's longest content.
 const TRAILING =
-  "col-start-4 row-span-2 row-start-1 flex items-baseline justify-end gap-1.5 @max-md:col-start-2 @max-md:row-span-1";
+  "col-start-4 row-span-2 row-start-1 flex flex-wrap items-baseline justify-end gap-x-1.5 @max-md:col-start-2 @max-md:row-span-1";
 
 /**
  * The list a results screen ticks rows in, the export's and the rejudge's:

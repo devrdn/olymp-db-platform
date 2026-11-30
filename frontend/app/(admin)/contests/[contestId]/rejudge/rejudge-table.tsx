@@ -7,9 +7,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import type { Scoring } from "@/lib/api/contests";
 import type { ResultsRow } from "@/lib/api/results";
 import type { Dictionary } from "@/lib/i18n/dictionary";
+import { cn } from "@/lib/utils";
 
 import { ResultsList, ResultsListRow, useRowToggle, useVisibleRows, type ResultsDict } from "../results-list";
-import { everyoneSelection, prizeSelection } from "../results-selection";
+import { everyoneSelection, everyRowTicked, prizeSelection } from "../results-selection";
 import { ResultsToolbar } from "../results-toolbar";
 import { signedDelta, type RowMark, type RowOutcome } from "./outcomes";
 
@@ -53,7 +54,7 @@ export function RejudgeTable({
 
   const shownTicked = visible.filter((row) => selected.has(row.id)).length;
   const allShown = visible.length > 0 && shownTicked === visible.length;
-  const everyoneTicked = rows.length > 0 && rows.every((row) => selected.has(row.id));
+  const everyoneTicked = everyRowTicked(selected, rows);
 
   function tickShown() {
     const next = new Set(selected);
@@ -142,7 +143,7 @@ const RejudgeRow = memo(function RejudgeRow({
             <span className="sr-only">{p.after} </span>
             {showPoints ? <span className="text-ink">{outcome.totalAfter}</span> : null}
             {showPoints && delta !== "" ? <span className="text-ink-2">{delta}</span> : null}
-            <span className={MARK_TONE[outcome.mark]}>{p.marks[outcome.mark]}</span>
+            <span className={cn("whitespace-nowrap", MARK_TONE[outcome.mark])}>{p.marks[outcome.mark]}</span>
           </>
         ) : null
       }

@@ -31,6 +31,7 @@ const ALL = { registrations: "all", questions: "all" } as const;
 
 const SECOND = "44444444-4444-4444-4444-444444444444";
 const THIRD = "55555555-5555-5555-5555-555555555555";
+const NEWCOMER = "66666666-6666-6666-6666-666666666666";
 
 /** Three registrations; the plan's changes are all of the first one's. */
 function threeRows(): ResultsRow[] {
@@ -45,11 +46,12 @@ function ok(rows: ResultsRow[] = threeRows()): ResultsPreviewResult {
   return { kind: "ok", report: { ...report([]), rows } };
 }
 
+/** Renders the form; `reload` hands it new results, as the page does after a revalidation. */
 function renderForm(
   initialQuestion?: string,
   { running = true, results = ok() }: { running?: boolean; results?: ResultsPreviewResult } = {},
 ) {
-  render(
+  const form = (results: ResultsPreviewResult) => (
     <RejudgeForm
       contestId={CONTEST}
       running={running}
@@ -66,8 +68,10 @@ function renderForm(
         workspace: { rejudge: dict.workspace.rejudge, reload: dict.workspace.reload },
         errors: dict.errors,
       }}
-    />,
+    />
   );
+  const { rerender } = render(form(results));
+  return { reload: (next: ResultsPreviewResult) => rerender(form(next)) };
 }
 
 /** What the last call to the action sent, by field. */
@@ -455,6 +459,43 @@ describe("the participants", () => {
     expect(await screen.findByText(t().applied)).toBeInTheDocument();
     expect(screen.queryAllByText(p().after)).toHaveLength(0);
     expect(within(rowOf("Maria Ceban")).queryByText(p().marks.loses)).toBeNull();
+  });
+
+  test("a reload with a newcomer keeps everyone ticked", async () => {
+    const user = userEvent.setup();
+    const { reload } = renderForm();
+
+    reload(ok([...threeRows(), ...report([wireResultsRow(NEWCOMER, "Ion Rotaru", "irotaru")]).rows]));
+
+    expect(screen.getByRole("checkbox", { name: "Ion Rotaru" })).toBeChecked();
+    expect(screen.getByText(p().everyoneNote)).toBeInTheDocument();
+    await previewed(user, { ok: true, plan: plan(), scope: ALL });
+    expect(lastSent().getAll("registrations")).toEqual(["all"]);
+  });
+
+  test("a reload without a ticked row keeps the other ticks", async () => {
+    const user = userEvent.setup();
+    const { reload } = renderForm();
+    await user.click(screen.getByRole("checkbox", { name: "Petr Petrov" }));
+
+    reload(ok(threeRows().filter((row) => row.id !== THIRD)));
+
+    expect(
+      screen.getByText(fill(dict.leaderboard.export.ticked, { selected: "1", total: "2" })),
+    ).toBeInTheDocument();
+    await previewed(user, { ok: true, plan: plan(), scope: ALL });
+    expect(lastSent().getAll("registrations")).toEqual([REGISTRATION]);
+  });
+
+  test("a refused table that then loads ticks everyone", async () => {
+    const user = userEvent.setup();
+    const { reload } = renderForm(undefined, { results: { kind: "refused", code: "results_too_many_rows" } });
+
+    reload(ok());
+
+    expect(screen.getByText(p().everyoneNote)).toBeInTheDocument();
+    await previewed(user, { ok: true, plan: plan(), scope: ALL });
+    expect(lastSent().getAll("registrations")).toEqual(["all"]);
   });
 
   test("a refused table leaves a rejudge of everyone", async () => {
