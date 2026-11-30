@@ -1,8 +1,25 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { Api, readSeed, type Account } from "./api";
+import { readSeed, withSession } from "./api";
 import { SECRET } from "./seed-features";
-import { capture, cellUnder, chooseTheme, openPlay, openSideTab, runQuery, scrollWithin, signIn, test } from "./support";
+import {
+  actionAnswered,
+  capture,
+  cellUnder,
+  chooseTheme,
+  nameOf,
+  openPlay,
+  openSideTab,
+  press,
+  runQuery,
+  SAVED,
+  savePanel,
+  scrollWithin,
+  signIn,
+  standingsRow,
+  submitAnswer,
+  test,
+} from "./support";
 
 /**
  * The contest-wide post-beta behaviour: what a sequential contest withholds,
@@ -59,9 +76,7 @@ test("a sequential contest shows later questions as numbers only, and sends noth
   // No table descriptions here, with the catalogue open: no Tables tab.
   await expect(page.getByRole("tab", { name: "Story" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Tables", exact: true })).toHaveCount(0);
-  await openSideTab(page, "Questions");
-
-  const panel = page.getByRole("tabpanel", { name: "Questions" });
+  const panel = await openSideTab(page, "Questions");
   await expect(panel.getByRole("heading", { level: 2, name: questions.first.title })).toBeVisible();
   const locked = panel.getByRole("list", { name: "Questions not open yet" });
   await expect(locked.getByRole("listitem")).toHaveText([
@@ -106,8 +121,7 @@ test("a sequential contest shows later questions as numbers only, and sends noth
 
   // Answering opens the next question in full, and only that one.
   await openSideTab(page, "Questions");
-  await panel.getByRole("textbox", { name: "Your answer" }).fill(questions.first.answer);
-  await panel.getByRole("button", { name: "Submit", exact: true }).click();
+  await submitAnswer(panel, questions.first.answer);
   await expect(panel.getByRole("status").filter({ hasText: /^Correct!/ })).toBeVisible();
   await expect(panel.getByRole("heading", { level: 2, name: SECRET.title2 })).toBeVisible();
   await expect(locked.getByRole("listitem")).toHaveText(["Question 3 — opens after question 2"]);
@@ -146,17 +160,6 @@ test("a closed catalogue hides the schema and the diagram; no descriptions, no T
   expect(((await schema.json()) as { error: { code: string } }).error.code).toBe("schema_hidden");
   await capture(page, "play-hidden-catalogue");
 });
-
-/** The name a participant's row carries in the play tab, which labels rows by full name. */
-function nameOf(account: Account): string {
-  if (!account.fullName) throw new Error(`the seed recorded no full name for ${account.login}`);
-  return account.fullName;
-}
-
-/** One standings row, found by the participant's name. */
-function standingsRow(table: Locator, name: string): Locator {
-  return table.getByRole("row").filter({ hasText: name });
-}
 
 /**
  * The organiser's table has a Prize column of its own, on every row. The play
@@ -212,9 +215,7 @@ test("a participant's own table shows the same prize places", async ({ page }) =
   const { accounts, contests } = seed();
   await signIn(page, accounts.dave);
   await openPlay(page, contests.features.id);
-  await openSideTab(page, "Table");
-
-  const table = page.getByRole("tabpanel", { name: "Table" }).getByRole("table");
+  const table = (await openSideTab(page, "Table")).getByRole("table");
   await expectPrize(table, standingsRow(table, nameOf(accounts.bob)), "First prize", "I", "gold", "Place");
   await expectPrize(table, standingsRow(table, nameOf(accounts.alice)), "Second prize", "II", "silver", "Place");
   await expectPrize(table, standingsRow(table, nameOf(accounts.carol)), "Third prize", "III", "bronze", "Place");
@@ -292,7 +293,6 @@ test("the monitoring screen opens on a roster of three hundred and stays respons
   await capture(page, "staff-monitor-roster-at-768");
 });
 
-const SAVED = "Saved.";
 const CONTEST_CHANGED = "This contest changed while you were deciding";
 
 /**
@@ -312,62 +312,21 @@ function contestFields(page: Page): Locator {
   return panel(page, "Who may enter, and from where");
 }
 
-/** The answer to the next server action the page sends, which may be asked for only after a confirmation. */
-function actionAnswered(page: Page): Promise<unknown> {
-  return page.waitForResponse(
-    (response) => response.request().method() === "POST" && response.request().headers()["next-action"] !== undefined,
-  );
-}
-
-/**
- * Presses a form's save and returns once its server action has settled. The
- * button reads its label again only then, so an outcome left on screen by an
- * earlier save is never taken for this one's.
- */
-async function press(button: Locator): Promise<void> {
-  const page = button.page();
-  const label = ((await button.textContent()) ?? "").trim();
-  const answered = actionAnswered(page);
-  await button.click();
-  // The answer has arrived, so the action is pending; its body streams on,
-  // and only the action's settling gives the button its label back.
-  await answered;
-  await expect(button).toHaveText(label);
-  await expect(button).toBeEnabled();
-}
-
-/** Saves one form with its save button, "Save" unless named, and expects "Saved.", never a refusal. */
-async function savePanel(form: Locator, save = "Save"): Promise<void> {
-  await press(form.getByRole("button", { name: save, exact: true }));
-  await expect(form.getByRole("alert")).toHaveCount(0);
-  await expect(form.getByRole("status").filter({ hasText: SAVED })).toBeVisible();
-}
-
 /** Saves the contest's settings and expects "Saved.", never a refusal. */
 async function saveSettings(page: Page): Promise<void> {
   await savePanel(contestFields(page));
 }
 
-/** Runs `work` as the organiser in an API session of its own, beside the page's. */
-async function elsewhere<T>(work: (other: Api) => Promise<T>): Promise<T> {
-  const { organiser } = seed().accounts;
-  const other = await Api.open();
-  try {
-    await other.signIn(organiser.login, organiser.password);
-    return await work(other);
-  } finally {
-    await other.close();
-  }
-}
-
 /** Writes the contest's story from a session of its own, so the page's copy goes stale. */
 async function changeElsewhere(contestId: string, story = "Changed from another session."): Promise<void> {
-  await elsewhere((other) => other.call("PUT", `/contests/${contestId}/story`, { translations: { en: story } }));
+  await withSession(seed().accounts.organiser, (other) =>
+    other.call("PUT", `/contests/${contestId}/story`, { translations: { en: story } }),
+  );
 }
 
 /** The story as the API holds it now, in English. */
 async function storedStory(contestId: string): Promise<string> {
-  const story = await elsewhere((other) =>
+  const story = await withSession(seed().accounts.organiser, (other) =>
     other.call<{ translations: Record<string, string> }>("GET", `/contests/${contestId}/story`),
   );
   return (story.translations.en ?? "").trim();
@@ -375,7 +334,10 @@ async function storedStory(contestId: string): Promise<string> {
 
 /** The contest's version as the API holds it now. */
 async function storedVersion(contestId: string): Promise<number> {
-  return (await elsewhere((other) => other.call<{ version: number }>("GET", `/contests/${contestId}`))).version;
+  const contest = await withSession(seed().accounts.organiser, (other) =>
+    other.call<{ version: number }>("GET", `/contests/${contestId}`),
+  );
+  return contest.version;
 }
 
 /**
@@ -578,14 +540,14 @@ test.describe("a content edit is refused over a change from another session", ()
       points: 10,
       texts: { en: { title, body_md: body } },
     });
-    await elsewhere((other) =>
+    await withSession(seed().accounts.organiser, (other) =>
       other.call("POST", `/contests/${id}/questions`, question(spare, "Deleted by the browser checks.")),
     );
     await goToSection(page, "Questions", "Questions");
     const row = questionRow(page, spare);
     await expect(row).toBeVisible();
 
-    await elsewhere((other) =>
+    await withSession(seed().accounts.organiser, (other) =>
       other.call("PUT", `/contests/${id}/questions/${editing.id}`, {
         ...question(editing.title, `Who has no alibi? Edited in another session, run ${Date.now()}.`),
         answers: [{ match_kind: "exact_ci", value: editing.answer }],

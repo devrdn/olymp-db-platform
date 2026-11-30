@@ -1,4 +1,4 @@
-import { Api, generatedPassword, writeRecord, type Account, type SeedRecord } from "./api";
+import { Api, generatedPassword, withSession, writeRecord, type Account, type SeedRecord } from "./api";
 
 /**
  * The contests the post-beta checks (features-*.spec.ts) walk, made through
@@ -20,6 +20,10 @@ import { Api, generatedPassword, writeRecord, type Account, type SeedRecord } fr
  *   table descriptions, for the checks that a settings save follows every
  *   content save. Nobody else edits it, so its version moves only when a
  *   check moves it.
+ * - `rejudge`: points, no penalty, owned by the organiser, with Grace, Heidi
+ *   and Ivan on it and nothing answered: a question whose reference answers
+ *   miss a right one, and one with an answer to take away (REJUDGE). The
+ *   rejudge checks regrade it, so no other check reads its scores.
  */
 
 export const ROSTER_SIZE = 300;
@@ -33,13 +37,30 @@ export const SECRET = {
   choice3: "ZEBRA-WITHHELD-CHOICE",
 } as const;
 
+/**
+ * What the rejudge checks change on the `rejudge` contest's questions:
+ * `missing` accepts only its `answer` until `variant` is added, and `narrowed`
+ * accepts `answer` and `dropped` until `dropped` is replaced by `added`.
+ */
+export const REJUDGE = {
+  variant: "M. Kent",
+  dropped: "The study",
+  added: "Study room",
+} as const;
+
 export type ContestRef = { id: string; title: string };
-export type QuestionRef = { id: string; title: string; answer: string };
+/** `ord` is the question's number in its contest, from 1, as the API gave it on creation. */
+export type QuestionRef = { id: string; ord: number; title: string; answer: string };
 
 export type FeatureSeed = {
-  accounts: Record<"alice" | "bob" | "carol" | "dave" | "erin" | "frank" | "organiser", Account>;
-  contests: Partial<Record<"features" | "sequential" | "hidden" | "monitor" | "editing", ContestRef>>;
-  questions: Partial<Record<"titled" | "bonus" | "open" | "first" | "final" | "editing", QuestionRef>>;
+  accounts: Record<
+    "alice" | "bob" | "carol" | "dave" | "erin" | "frank" | "grace" | "heidi" | "ivan" | "organiser",
+    Account
+  >;
+  contests: Partial<Record<"features" | "sequential" | "hidden" | "monitor" | "editing" | "rejudge", ContestRef>>;
+  questions: Partial<
+    Record<"titled" | "bonus" | "open" | "first" | "final" | "editing" | "missing" | "narrowed", QuestionRef>
+  >;
   /** The imported roster, deleted in bulk by the teardown. */
   roster: string[];
   notesHeading: string;
@@ -133,6 +154,9 @@ export async function seedFeatures(operator: Api, record: SeedRecord, run: strin
     ["dave", "Dave Dunmore"],
     ["erin", "Erin Ellery"],
     ["frank", "Frank Fennimore"],
+    ["grace", "Grace Garnett"],
+    ["heidi", "Heidi Hartley"],
+    ["ivan", "Ivan Ivers"],
   ] as const;
   for (const [key, name] of people) {
     await createAccount(operator, accounts, key, `e2e-${key}-${run}`, name, () => writeRecord(record));
@@ -150,25 +174,33 @@ export async function seedFeatures(operator: Api, record: SeedRecord, run: strin
   });
   const monitor = await draftContest(operator, record, "monitor", `E2E monitor ${run}`, {});
   await seedEditing(record, run);
+  // From the organiser's session, so the organiser owns it, as one would by
+  // creating it in the interface.
+  const rejudge = await withSession(accounts.organiser, (organiser) =>
+    draftContest(organiser, record, "rejudge", `E2E rejudge ${run}`, { scoring: "points" }),
+  );
 
   await fillFeatures(operator, seed, features);
   await fillSequential(operator, seed, sequential);
   await fillHidden(operator, seed, hidden);
+  await fillRejudge(operator, seed, rejudge);
   writeRecord(record);
 
-  // The three builds run side by side; the roster import overlaps them.
-  const builds = Promise.all([features, sequential, hidden].map((c) => waitForBuild(operator, c.id)));
+  const running = [features, sequential, hidden, rejudge];
+  // The builds run side by side; the roster import overlaps them.
+  const builds = Promise.all(running.map((c) => waitForBuild(operator, c.id)));
   await importRoster(operator, seed, monitor, run, () => writeRecord(record));
   await builds;
 
   await enrol(operator, features, [accounts.alice, accounts.bob, accounts.carol, accounts.dave]);
   await enrol(operator, sequential, [accounts.dave]);
   await enrol(operator, hidden, [accounts.erin, accounts.frank]);
+  await enrol(operator, rejudge, [accounts.grace, accounts.heidi, accounts.ivan]);
 
-  for (const contest of [features, sequential, hidden]) {
+  for (const contest of running) {
     await start(operator, contest);
   }
-  await Promise.all([features, sequential, hidden].map((c) => waitForDatabase(operator, c.id)));
+  await Promise.all(running.map((c) => waitForDatabase(operator, c.id)));
 
   await playScores(seed, features, hidden);
 
@@ -201,15 +233,10 @@ async function draftContest(
   return ref;
 }
 
-/**
- * The organiser's own draft, made from the organiser's session so the
- * organiser owns it, as one would by creating it in the interface.
- */
+/** The organiser's own draft, made and filled from the organiser's session. */
 async function seedEditing(record: SeedRecord, run: string): Promise<void> {
   const seed = record.features!;
-  const organiser = await Api.open();
-  try {
-    await organiser.signIn(seed.accounts.organiser.login, seed.accounts.organiser.password);
+  await withSession(seed.accounts.organiser, async (organiser) => {
     const contest = await draftContest(organiser, record, "editing", `E2E editing ${run}`, { scoring: "points" });
     await organiser.call("PUT", `/contests/${contest.id}/schema-notes`, {
       translations: { en: "**suspects** lists everyone questioned." },
@@ -217,17 +244,15 @@ async function seedEditing(record: SeedRecord, run: string): Promise<void> {
     const editing = { title: "The missing alibi", answer: "Mallory Kent" };
     seed.questions.editing = {
       ...editing,
-      id: await question(
+      ...(await question(
         organiser,
         contest,
         { kind: "text", points: 10, texts: { en: { title: editing.title, body_md: "Who has no alibi?" } } },
         [{ match_kind: "exact_ci", value: editing.answer }],
-      ),
+      )),
     };
     writeRecord(record);
-  } finally {
-    await organiser.close();
-  }
+  });
 }
 
 async function policy(operator: Api, contest: ContestRef, allowCatalog: boolean): Promise<void> {
@@ -247,11 +272,11 @@ async function question(
   contest: ContestRef,
   body: Record<string, unknown>,
   answers: { match_kind: string; value: string }[],
-): Promise<string> {
+): Promise<{ id: string; ord: number }> {
   const whole = { is_visible: true, ...body };
-  const created = await operator.call<{ id: string }>("POST", `/contests/${contest.id}/questions`, whole);
+  const created = await operator.call<{ id: string; ord: number }>("POST", `/contests/${contest.id}/questions`, whole);
   await operator.call("PUT", `/contests/${contest.id}/questions/${created.id}`, { ...whole, answers });
-  return created.id;
+  return { id: created.id, ord: created.ord };
 }
 
 async function fillFeatures(operator: Api, seed: FeatureSeed, contest: ContestRef): Promise<void> {
@@ -267,17 +292,17 @@ async function fillFeatures(operator: Api, seed: FeatureSeed, contest: ContestRe
   const titled = { title: "The alibi", answer: "Mallory Kent" };
   seed.questions.titled = {
     ...titled,
-    id: await question(
+    ...(await question(
       operator,
       contest,
       { kind: "text", points: 10, penalty_pct: 30, texts: { en: { title: titled.title, body_md: TITLED_BODY } } },
       [{ match_kind: "exact_ci", value: titled.answer }],
-    ),
+    )),
   };
   const bonus = { title: "The locked room", answer: "Study" };
   seed.questions.bonus = {
     ...bonus,
-    id: await question(
+    ...(await question(
       operator,
       contest,
       {
@@ -288,17 +313,17 @@ async function fillFeatures(operator: Api, seed: FeatureSeed, contest: ContestRe
         texts: { en: { title: bonus.title, body_md: "Which room was Mallory Kent in?" } },
       },
       [{ match_kind: "exact_ci", value: bonus.answer }],
-    ),
+    )),
   };
   const open = { title: "", answer: "Victor Hale" };
   seed.questions.open = {
     ...open,
-    id: await question(
+    ...(await question(
       operator,
       contest,
       { kind: "text", points: 10, penalty_pct: 0, texts: { en: { title: "", body_md: "Who was asleep at home?" } } },
       [{ match_kind: "exact_ci", value: open.answer }],
-    ),
+    )),
   };
 
   await operator.call("PUT", `${at}/prize-places`, { first: 1, second: 1, third: 1 });
@@ -312,7 +337,7 @@ async function fillSequential(operator: Api, seed: FeatureSeed, contest: Contest
   const first = { title: "The first lead", answer: "Mallory Kent" };
   seed.questions.first = {
     ...first,
-    id: await question(
+    ...(await question(
       operator,
       contest,
       {
@@ -322,7 +347,7 @@ async function fillSequential(operator: Api, seed: FeatureSeed, contest: Contest
         texts: { en: { title: first.title, body_md: "Who has no alibi?" } },
       },
       [{ match_kind: "exact_ci", value: first.answer }],
-    ),
+    )),
   };
   await question(
     operator,
@@ -369,12 +394,53 @@ async function fillHidden(operator: Api, seed: FeatureSeed, contest: ContestRef)
   const final = { title: "", answer: "Mallory Kent" };
   seed.questions.final = {
     ...final,
-    id: await question(
+    ...(await question(
       operator,
       contest,
       { kind: "final", points: 0, max_attempts: 3, texts: { en: { title: "", body_md: "Who did it?" } } },
       [{ match_kind: "exact_ci", value: final.answer }],
-    ),
+    )),
+  };
+  await operator.call("PUT", `${at}/game/script`, { script: PLAIN_SCRIPT });
+}
+
+/** Two questions worth different points, so a total tells which one moved; no penalty, so a total is their sum. */
+async function fillRejudge(operator: Api, seed: FeatureSeed, contest: ContestRef): Promise<void> {
+  const at = `/contests/${contest.id}`;
+  await operator.call("PUT", `${at}/story`, { translations: { en: "The answers are being checked again." } });
+  await policy(operator, contest, true);
+  const missing = { title: "Who left no alibi", answer: "Mallory Kent" };
+  seed.questions.missing = {
+    ...missing,
+    ...(await question(
+      operator,
+      contest,
+      {
+        kind: "text",
+        points: 10,
+        penalty_pct: 0,
+        texts: { en: { title: missing.title, body_md: "Who has no alibi?" } },
+      },
+      [{ match_kind: "exact_ci", value: missing.answer }],
+    )),
+  };
+  const narrowed = { title: "Where Mallory was seen", answer: "Study" };
+  seed.questions.narrowed = {
+    ...narrowed,
+    ...(await question(
+      operator,
+      contest,
+      {
+        kind: "text",
+        points: 20,
+        penalty_pct: 0,
+        texts: { en: { title: narrowed.title, body_md: "Which room was Mallory Kent in?" } },
+      },
+      [
+        { match_kind: "exact_ci", value: narrowed.answer },
+        { match_kind: "exact_ci", value: REJUDGE.dropped },
+      ],
+    )),
   };
   await operator.call("PUT", `${at}/game/script`, { script: PLAIN_SCRIPT });
 }
@@ -386,19 +452,10 @@ async function fillHidden(operator: Api, seed: FeatureSeed, contest: ContestRef)
  */
 async function playScores(seed: FeatureSeed, features: ContestRef, hidden: ContestRef): Promise<void> {
   const { titled, open, final } = seed.questions;
-  const answer = async (account: Account, contest: ContestRef, questionId: string, value: string) => {
-    const api = await Api.open();
-    try {
-      await api.signIn(account.login, account.password);
-      return await api.call<{ correct: boolean }>(
-        "POST",
-        `/contests/${contest.id}/questions/${questionId}/answer`,
-        { value },
-      );
-    } finally {
-      await api.close();
-    }
-  };
+  const answer = (account: Account, contest: ContestRef, questionId: string, value: string) =>
+    withSession(account, (api) =>
+      api.call<{ correct: boolean }>("POST", `/contests/${contest.id}/questions/${questionId}/answer`, { value }),
+    );
   const expect = (got: { correct: boolean }, correct: boolean, what: string) => {
     if (got.correct !== correct) throw new Error(`seed: ${what} was judged ${got.correct ? "correct" : "wrong"}`);
   };

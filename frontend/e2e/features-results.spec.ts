@@ -1,7 +1,18 @@
-import { expect, type Locator } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { Api, readSeed } from "./api";
-import { capture, cellUnder, newContext, openPlay, openSideTab, signIn, test } from "./support";
+import { readSeed, withSession } from "./api";
+import {
+  capture,
+  cellUnder,
+  openPlay,
+  openSideTab,
+  pointsOf,
+  signedInPage,
+  signIn,
+  standingsRow,
+  submitAnswer,
+  test,
+} from "./support";
 
 /**
  * The bonus question, last of the post-beta checks because it ends the
@@ -16,11 +27,6 @@ import { capture, cellUnder, newContext, openPlay, openSideTab, signIn, test } f
 
 test.use({ viewport: { width: 1600, height: 900 } });
 
-/** A participant's own table labels rows by full name, not login. */
-async function pointsOf(table: Locator, name: string): Promise<Locator> {
-  return cellUnder(table, table.getByRole("row").filter({ hasText: name }), "Points");
-}
-
 test("a correct bonus answer gives back the penalty, in the standings and on the participant's report", async ({
   page,
   browser,
@@ -31,25 +37,21 @@ test("a correct bonus answer gives back the penalty, in the standings and on the
   await signIn(page, accounts.alice);
   await openPlay(page, id);
 
-  await openSideTab(page, "Table");
-  const own = page.getByRole("tabpanel", { name: "Table" }).getByRole("table");
+  const own = (await openSideTab(page, "Table")).getByRole("table");
   const points = await pointsOf(own, accounts.alice.fullName!);
   await expect(points).toHaveText("7");
 
-  await openSideTab(page, "Questions");
-  const panel = page.getByRole("tabpanel", { name: "Questions" });
-  // The bonus is the second question, the only one titled "The locked room".
+  const panel = await openSideTab(page, "Questions");
+  // The bonus is the second question, the only one titled "The locked room",
+  // and the first Alice can still answer.
   const bonusTitle = panel.getByRole("heading", { level: 2, name: questions.bonus.title });
   await expect(bonusTitle).toBeVisible();
   await expect(panel.getByText("up to 5 pts back")).toBeVisible();
   // At the side column's default width the whole tag must show.
   await expect(panel.getByText("up to 5 pts back"), "the bonus tag is cut off").toBeInViewport({ ratio: 1 });
-  const answers = panel.getByRole("textbox", { name: "Your answer" });
-  await answers.first().fill("Library");
-  await panel.getByRole("button", { name: "Submit", exact: true }).first().click();
+  await submitAnswer(panel, "Library", 0);
   await expect(panel.getByRole("status").filter({ hasText: "Not correct." })).toBeVisible();
-  await answers.first().fill(questions.bonus.answer);
-  await panel.getByRole("button", { name: "Submit", exact: true }).first().click();
+  await submitAnswer(panel, questions.bonus.answer, 0);
   await expect(
     panel.getByRole("status").filter({ hasText: "Correct! Up to 5 lost points are given back." }),
   ).toBeVisible();
@@ -61,26 +63,16 @@ test("a correct bonus answer gives back the penalty, in the standings and on the
   await expect(points).toHaveText("10", { timeout: 20_000 });
   await capture(page, "play-bonus-standings");
 
-  // The project's connection settings, so a second browser cannot drift from the first.
-  const { baseURL, ignoreHTTPSErrors, locale } = test.info().project.use;
-  const staff = await newContext(browser, { baseURL, ignoreHTTPSErrors, locale, viewport: { width: 1600, height: 900 } });
-  const desk = await staff.newPage();
-  await signIn(desk, seed.admin);
+  const desk = await signedInPage(browser, seed.admin);
   await desk.goto(`/contests/${id}/standings`);
   const table = desk.getByRole("table", { name: "Standings" });
-  const alice = table.getByRole("row").filter({ hasText: accounts.alice.login });
-  await expect(await cellUnder(table, alice, "Points")).toHaveText("10");
+  const alice = standingsRow(table, accounts.alice.login);
+  await expect(await pointsOf(table, accounts.alice.login)).toHaveText("10");
   await expect(await cellUnder(table, alice, "Prize")).toContainText("Second prize");
-  await staff.close();
+  await desk.context().close();
 
   // The report opens once the contest is over for the participant.
-  const operator = await Api.open();
-  try {
-    await operator.signIn(seed.admin.login, seed.admin.password);
-    await operator.call("POST", `/contests/${id}/status`, { status: "finished" });
-  } finally {
-    await operator.close();
-  }
+  await withSession(seed.admin, (operator) => operator.call("POST", `/contests/${id}/status`, { status: "finished" }));
   await page.goto(`/profile/contests/${id}`);
   // The report names questions by number: the second is the bonus.
   const report = page.getByRole("table", { name: "By question" });

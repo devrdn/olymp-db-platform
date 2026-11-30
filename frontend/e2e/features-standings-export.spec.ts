@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { Api, readSeed } from "./api";
+import { readSeed, withSession } from "./api";
 import { capture, signIn, test } from "./support";
 
 /**
@@ -21,18 +21,14 @@ import { capture, signIn, test } from "./support";
 test.beforeAll(async () => {
   const seed = readSeed();
   const id = seed.features.contests.features.id;
-  const operator = await Api.open();
-  const status = async () => (await operator.call<{ status: string }>("GET", `/contests/${id}/results`)).status;
-  const contestStatus = async () => (await operator.call<{ status: string }>("GET", `/contests/${id}`)).status;
-  try {
-    await operator.signIn(seed.admin.login, seed.admin.password);
+  await withSession(seed.admin, async (operator) => {
+    const status = async () => (await operator.call<{ status: string }>("GET", `/contests/${id}/results`)).status;
+    const contestStatus = async () => (await operator.call<{ status: string }>("GET", `/contests/${id}`)).status;
     if ((await contestStatus()) === "running") {
       await operator.call("POST", `/contests/${id}/status`, { status: "finished" });
     }
     await expect.poll(status, { timeout: 15_000 }).toBe("final");
-  } finally {
-    await operator.close();
-  }
+  });
 });
 
 const HEADER =

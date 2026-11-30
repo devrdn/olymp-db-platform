@@ -119,6 +119,20 @@ export class Api {
   }
 }
 
+/**
+ * Runs `work` in an API session of its own, signed in as `account`, and closes
+ * the session whatever `work` does.
+ */
+export async function withSession<T>(account: Account, work: (api: Api) => Promise<T>): Promise<T> {
+  const api = await Api.open();
+  try {
+    await api.signIn(account.login, account.password);
+    return await work(api);
+  } finally {
+    await api.close();
+  }
+}
+
 function writePrivate(file: string, value: unknown): void {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   writeFileSync(file, JSON.stringify(value, null, 2), { mode: 0o600 });

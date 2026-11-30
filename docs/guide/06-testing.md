@@ -217,10 +217,12 @@ The `features-*` specs walk what the post-beta changes added: the play
 screen's layout, the query log, completion, question titles, the Tables tab
 and the diagram (`features-play`); sequential hiding, a closed catalogue,
 prize places and a monitoring roster of 300 (`features-contests`); the
-questions to the organisers across three browsers (`features-clarify`); and
-the bonus question (`features-results`, last because it finishes its
-contest). The main path alone runs with `npx playwright test
-participant.spec.ts` from `frontend/`.
+questions to the organisers across three browsers (`features-clarify`); a
+rejudge after a question's reference answers are corrected, from the
+question's screen through the preview to the standings and the
+participants' play screens (`features-rejudge`); and the bonus question
+(`features-results`, last because it finishes its contest). The main path
+alone runs with `npx playwright test participant.spec.ts` from `frontend/`.
 
 - **It fails any test whose page broke the content policy.** A page whose
   scripts the policy blocks still shows its server-rendered HTML and never
@@ -240,16 +242,16 @@ participant.spec.ts` from `frontend/`.
   `E2E_ADMIN_PASSWORD`): an administrator and a participant of its own, a
   contest with a story, a question and its answer, a three-row game script,
   the roster, then publish and start. `e2e/seed-features.ts` then adds the
-  features specs' six participants, four contests (three running, one draft
-  with a roster of 300 imported accounts) and their answers, which makes the
-  setup about half a minute longer and keeps about forty game databases
-  while the run lasts. Names and passwords are generated per run and nothing
-  is printed. Each object is written to `frontend/e2e/.state/seed.json`
-  (git-ignored, 0600) the moment it exists, so the teardown, which
-  Playwright runs even after a failed setup, closes whatever was made: the
-  contests are archived (deleted if never published) and every account the
-  seed made, the roster's included, is deleted. A record a failed teardown
-  kept is closed by the next setup before it starts.
+  features specs' nine participants and an organiser, six contests (four
+  running, two drafts, one of them with a roster of 300 imported accounts)
+  and their answers, which makes the setup about half a minute longer and
+  keeps about forty game databases while the run lasts. Names and passwords
+  are generated per run and nothing is printed. Each object is written to
+  `frontend/e2e/.state/seed.json` (git-ignored, 0600) the moment it exists,
+  so the teardown, which Playwright runs even after a failed setup, closes
+  whatever was made: the contests are archived (deleted if never published)
+  and every account the seed made, the roster's included, is deleted. A
+  record a failed teardown kept is closed by the next setup before it starts.
 - **It leaves a one-time password alone** unless
   `E2E_ALLOW_ADMIN_PASSWORD_CHANGE=1`, which `e2e/stack.sh` writes only into
   the throwaway stack's `smoke.env`. Without it, an administrator still on a

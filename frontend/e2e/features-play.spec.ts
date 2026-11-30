@@ -308,9 +308,7 @@ test("a titled question folds its wording under Details, in place and in a large
   const { accounts, contests, questions } = seed();
   await signIn(page, accounts.alice);
   await openPlay(page, contests.features.id);
-  await openSideTab(page, "Questions");
-
-  const panel = page.getByRole("tabpanel", { name: "Questions" });
+  const panel = await openSideTab(page, "Questions");
   await expect(panel.getByRole("heading", { level: 2, name: questions.titled.title })).toBeVisible();
   const details = panel.getByRole("button", { name: "Details" }).first();
   await expect(details).toHaveAccessibleDescription(questions.titled.title);
@@ -353,8 +351,7 @@ test("the Tables tab shows the organisers' table descriptions", async ({ page })
     "Notes",
     "Table",
   ]);
-  await openSideTab(page, "Tables");
-  const panel = page.getByRole("tabpanel", { name: "Tables" });
+  const panel = await openSideTab(page, "Tables");
   await expect(panel.getByRole("heading", { level: 2, name: notesHeading })).toBeVisible();
   await expect(panel.getByText("lists everyone questioned", { exact: false })).toBeVisible();
   await capture(page, "play-tables-tab");

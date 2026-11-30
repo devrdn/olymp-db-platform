@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { readSeed } from "./api";
-import { runQuery, signIn, test } from "./support";
+import { runQuery, signIn, submitAnswer, test } from "./support";
 
 /**
  * The participant's main path in a read_write contest, in order, on one
@@ -64,15 +64,11 @@ test("a participant runs a query, resets their database and answers", async ({ p
     await expect(page.getByRole("heading", { name: "The alibi" })).toBeVisible();
     await page.getByRole("button", { name: "Details" }).click();
     await expect(page.getByRole("main").getByText("Which suspect has no alibi?")).toBeVisible();
-    const answer = page.getByRole("textbox", { name: "Your answer" });
-    const submit = page.getByRole("button", { name: "Submit", exact: true });
 
-    await answer.fill(seed.question.wrongAnswer);
-    await submit.click();
+    await submitAnswer(page, seed.question.wrongAnswer);
     await expect(page.getByRole("status").filter({ hasText: "Not correct." })).toBeVisible();
 
-    await answer.fill(seed.question.answer);
-    await submit.click();
+    await submitAnswer(page, seed.question.answer);
     await expect(page.getByRole("status").filter({ hasText: /^Correct!/ })).toBeVisible();
   });
 });
