@@ -9,6 +9,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollBox } from "@/components/ui/scroll-box";
+import { TABLE_HEAD, tableCell } from "@/components/ui/table";
 import { Tag } from "@/components/ui/tag";
 import { ARCHIVE_PAGE_SIZE, ARCHIVE_QUERY_MAX, archivePageSchema, archiveSearch } from "@/lib/api/archive";
 import { branding } from "@/lib/api/branding";
@@ -19,8 +20,7 @@ import { plural } from "@/lib/i18n/plural";
 import { fill } from "@/lib/i18n/fill";
 import { cn } from "@/lib/utils";
 
-const HEAD = "border-b border-line-2 px-(--row-px) py-2.5 font-mono text-label font-medium text-ink-3 uppercase";
-const CELL = "border-b border-line px-(--row-px) py-(--row-py) align-baseline";
+const CELL = tableCell();
 
 export async function generateMetadata() {
   const dict = await activeDictionary();
@@ -126,19 +126,19 @@ export default async function ArchivePage(props: PageProps<"/archive">) {
             <table className="w-full border-collapse text-left max-narrow:[--row-px:--spacing(2)] wide:min-w-3xl">
               <thead>
                 <tr>
-                  <th scope="col" className={HEAD}>
+                  <th scope="col" className={TABLE_HEAD}>
                     {t.columns.title}
                   </th>
-                  <th scope="col" className={cn(HEAD, "w-52 max-wide:hidden")}>
+                  <th scope="col" className={cn(TABLE_HEAD, "w-52 max-wide:hidden")}>
                     {t.columns.window}
                   </th>
-                  <th scope="col" className={cn(HEAD, "w-36 max-narrow:hidden")}>
+                  <th scope="col" className={cn(TABLE_HEAD, "w-36 max-narrow:hidden")}>
                     {t.columns.status}
                   </th>
-                  <th scope="col" className={cn(HEAD, "w-40 max-wide:hidden")}>
+                  <th scope="col" className={cn(TABLE_HEAD, "w-40 max-wide:hidden")}>
                     {t.columns.participants}
                   </th>
-                  <th scope="col" className={cn(HEAD, "w-32 max-narrow:w-px")}>
+                  <th scope="col" className={cn(TABLE_HEAD, "w-32 max-narrow:w-px")}>
                     {t.columns.results}
                   </th>
                 </tr>

@@ -1,6 +1,6 @@
 /** The vocabulary of a contest's settings, apart from the wire schemas (see content-terms.ts for why). */
 
-import type { Contest, ContestStatus } from "./contests";
+import type { Contest, ContestStatus, Scoring } from "./contests";
 
 export const ENROLLMENTS = ["open", "invite_only"] as const;
 
@@ -24,6 +24,16 @@ export const PROGRESSIONS = ["free", "sequential"] as const;
  * to participants.
  */
 export const SCORINGS = ["points", "winner", "icpc"] as const;
+
+/**
+ * Whether the contest keeps points to show: every mode but ICPC, which ranks
+ * by solves and penalty time. Wider than Go's `Contest.ScoresPoints`, which
+ * also leaves out winner mode because only points scoring has bonus
+ * questions; winner mode still awards a question's points.
+ */
+export function showsPoints(scoring: Scoring): boolean {
+  return scoring !== "icpc";
+}
 
 /**
  * The ActionForm props of a form that saves the contest or its content: the
@@ -76,13 +86,27 @@ export function contentEditable(status: ContestStatus): boolean {
 }
 
 /**
+ * Whether the stored answers may be graded again by the reference answers as
+ * they are now: once the contest has started, and until it is archived
+ * (`Contest.Rejudgeable`).
+ */
+export function rejudgeable(status: ContestStatus): boolean {
+  return status === "running" || status === "finished";
+}
+
+/** The rejudge screen, with `questionId` preselected when it is given. */
+export function rejudgeHref(contestId: string, questionId?: string): string {
+  const screen = `/contests/${contestId}/rejudge`;
+  return questionId === undefined ? screen : `${screen}?question=${questionId}`;
+}
+
+/**
  * Whether a question's reference answers may still change: wider than the
  * content line, so a missing spelling found during or after the contest can be
- * corrected for a rejudge to apply, and closed by the archive
- * (`Contest.AnswersEditable`).
+ * corrected for a rejudge to apply (`Contest.AnswersEditable`).
  */
 export function answersEditable(status: ContestStatus): boolean {
-  return status !== "archived";
+  return contentEditable(status) || rejudgeable(status);
 }
 
 /**

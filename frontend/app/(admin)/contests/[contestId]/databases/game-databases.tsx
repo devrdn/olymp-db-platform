@@ -2,6 +2,7 @@
 
 import { ActionButton, ActionForm, ActionOutcome } from "@/components/product/action-form";
 import { ScrollBox } from "@/components/ui/scroll-box";
+import { TABLE_HEAD, tableCell } from "@/components/ui/table";
 import { Tag } from "@/components/ui/tag";
 import type { GameInstance, GameInstances } from "@/lib/api/game";
 import { readableBytes } from "@/lib/format/bytes";
@@ -13,9 +14,7 @@ import { cn } from "@/lib/utils";
 
 import { dropGameInstanceAction } from "./actions";
 
-const HEAD =
-  "border-b border-line-2 px-(--row-px) py-2.5 font-mono text-label font-medium text-ink-3 uppercase";
-const CELL = "border-b border-line px-(--row-px) py-(--row-py) align-middle";
+const CELL = tableCell("middle");
 
 const STATUS_TONE: Record<GameInstance["status"], "good" | "warn" | "bad" | "mute"> = {
   provisioning: "warn",
@@ -56,25 +55,25 @@ export function GameDatabases({
           <table className="w-full min-w-lg border-collapse text-left">
             <thead>
               <tr>
-                <th scope="col" className={HEAD}>
+                <th scope="col" className={TABLE_HEAD}>
                   {t.columns.database}
                 </th>
-                <th scope="col" className={HEAD}>
+                <th scope="col" className={TABLE_HEAD}>
                   {t.columns.holder}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-24")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-24")}>
                   {t.columns.version}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-28")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-28")}>
                   {t.columns.status}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-24")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-24")}>
                   {t.columns.size}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-40")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-40")}>
                   {t.columns.created}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-24")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-24")}>
                   <span className="sr-only">{t.drop}</span>
                 </th>
               </tr>

@@ -21,6 +21,7 @@ function attempt(no: number, overrides: Partial<Attempt> = {}): Attempt {
     value: `value ${no}`,
     correct: false,
     points: 0,
+    afterSolve: false,
     submittedAt: "2026-09-20T10:20:00.000Z",
     queries: [],
     moreQueries: 0,
@@ -62,6 +63,24 @@ describe("the answers tab", () => {
     expect(within(attempts[1]).getByText("correct")).toBeInTheDocument();
     expect(within(attempts[1]).getByText("5 pts")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Question 2" })).toHaveTextContent("Smith");
+  });
+
+  test("an attempt a rejudge found after the solve reads as not counted, neither correct nor wrong", () => {
+    renderTab({
+      truncated: false,
+      questions: [
+        {
+          questionId: "q1",
+          questionOrd: 1,
+          attempts: [attempt(1, { correct: true, points: 5 }), attempt(2, { afterSolve: true })],
+        },
+      ],
+    });
+    const later = within(screen.getByRole("region", { name: "Question 1" })).getAllByRole("listitem")[1];
+
+    expect(within(later).getByText(t().afterSolve)).toBeInTheDocument();
+    expect(within(later).queryByText(t().wrong)).toBeNull();
+    expect(within(later).queryByText(fill(t().points, { n: "0" }))).toBeNull();
   });
 
   test("an attempt opens to the queries that led to it, and counts those not shown", () => {

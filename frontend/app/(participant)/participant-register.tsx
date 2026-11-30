@@ -4,6 +4,7 @@ import { ContestWindow } from "@/components/product/contest-window";
 import { buttonVariants } from "@/components/ui/button";
 import { StateView } from "@/components/product/state-view";
 import { ScrollBox } from "@/components/ui/scroll-box";
+import { TABLE_HEAD, tableCell } from "@/components/ui/table";
 import { Tag } from "@/components/ui/tag";
 import type { ContestSummary } from "@/lib/api/contests";
 import type { Locale } from "@/lib/i18n/config";
@@ -27,9 +28,7 @@ import { CONTEST_STATUS_TONE, hasEnded } from "@/lib/api/contests-terms";
  * (SPEC.md §5).
  */
 
-const HEAD =
-  "border-b border-line-2 px-(--row-px) py-2.5 font-mono text-label font-medium text-ink-3 uppercase";
-const CELL = "border-b border-line px-(--row-px) py-(--row-py) align-baseline";
+const CELL = tableCell();
 
 /**
  * Whether joining is offered: only for an open, published contest the
@@ -111,19 +110,19 @@ export function ParticipantRegister({
           <table className="w-full border-collapse text-left max-narrow:[--row-px:--spacing(2)] wide:min-w-3xl">
             <thead>
               <tr>
-                <th scope="col" className={cn(HEAD, "w-10 pr-0 text-right max-wide:hidden")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-10 pr-0 text-right max-wide:hidden")}>
                   {shared.columns.index}
                 </th>
-                <th scope="col" className={HEAD}>
+                <th scope="col" className={TABLE_HEAD}>
                   {shared.columns.contest}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-36 max-narrow:hidden")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-36 max-narrow:hidden")}>
                   {shared.columns.state}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-52 max-narrow:hidden")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-52 max-narrow:hidden")}>
                   {shared.columns.starts}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-36 max-wide:w-px")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-36 max-wide:w-px")}>
                   {t.columns.action}
                 </th>
               </tr>

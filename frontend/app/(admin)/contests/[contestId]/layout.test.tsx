@@ -129,6 +129,27 @@ describe("the participant questions tab", () => {
   });
 });
 
+/** The rejudge follows the contest's status, as the API's `Contest.Rejudgeable` does. */
+describe("the rejudge tab", () => {
+  test.each(["running", "finished"] as const)("is offered on a %s contest, after the leaderboard", async (status) => {
+    loadContest.mockResolvedValue({ ...contest, status, mayMonitor: false });
+    await renderLayout();
+
+    const { tabs } = (await getDictionary("en")).workspace;
+    const names = screen.getAllByRole("link").map((link) => link.textContent);
+    expect(screen.getByRole("link", { name: tabs.rejudge })).toHaveAttribute("href", `/contests/${CONTEST_ID}/rejudge`);
+    expect(names.indexOf(tabs.rejudge)).toBe(names.indexOf(tabs.leaderboard) + 1);
+  });
+
+  test.each(["draft", "published", "archived"] as const)("is not offered on a %s contest", async (status) => {
+    loadContest.mockResolvedValue({ ...contest, status, mayMonitor: false });
+    await renderLayout();
+
+    const { tabs } = (await getDictionary("en")).workspace;
+    expect(screen.queryByRole("link", { name: tabs.rejudge })).toBeNull();
+  });
+});
+
 describe("the section list", () => {
   test("is named from the dictionary", async () => {
     loadContest.mockResolvedValue({ ...contest, mayMonitor: false });

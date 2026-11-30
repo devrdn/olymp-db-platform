@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { ActionButton, ActionForm, ActionOutcome } from "@/components/product/action-form";
+import { Choices } from "@/components/ui/choices";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -200,42 +201,5 @@ function Group({
       </div>
       {children}
     </fieldset>
-  );
-}
-
-function Choices<T extends string>({
-  name,
-  values,
-  labels,
-  initial,
-  onPick,
-}: {
-  name: string;
-  values: readonly T[];
-  labels: Record<string, string>;
-  initial: T;
-  onPick?: (value: T) => void;
-}) {
-  const [picked, setPicked] = useState<T>(initial);
-
-  return (
-    <div className="flex flex-col gap-2.5">
-      {values.map((value) => (
-        <label key={value} className="flex cursor-pointer items-center gap-3 text-control text-ink">
-          <input
-            type="radio"
-            name={name}
-            value={value}
-            checked={picked === value}
-            onChange={() => {
-              setPicked(value);
-              onPick?.(value);
-            }}
-            className="size-4 cursor-pointer accent-cta"
-          />
-          {labels[value]}
-        </label>
-      ))}
-    </div>
   );
 }

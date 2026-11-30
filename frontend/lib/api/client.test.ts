@@ -189,6 +189,23 @@ describe("what an error is about", () => {
     });
   });
 
+  test("carries what a refusal holds beside its error object, apart from the subject and the position", async () => {
+    const fetchImpl = respondWith(
+      { error: { code: "rejudge_plan_changed", message: "changed" }, subject: "s", preview: { plan_digest: "ab" } },
+      409,
+    );
+
+    const failure = await request("/x", { fetchImpl }).catch((e: unknown) => e);
+    expect(failure).toMatchObject({ code: "rejudge_plan_changed", data: { preview: { plan_digest: "ab" } } });
+    expect((failure as ApiError).data).not.toHaveProperty("subject");
+  });
+
+  test("leaves the data undefined when the refusal holds nothing more", async () => {
+    const fetchImpl = respondWith({ error: { code: "invalid_request", message: "no" }, subject: "s" }, 400);
+
+    await expect(request("/x", { fetchImpl })).rejects.toMatchObject({ code: "invalid_request", data: undefined });
+  });
+
   test("leaves the position undefined when the server named none", async () => {
     const fetchImpl = respondWith({ error: { code: "query_too_long", message: "no" } }, 400);
 

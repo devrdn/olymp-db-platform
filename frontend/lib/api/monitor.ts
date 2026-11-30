@@ -110,7 +110,16 @@ export type FeedDetail =
       rowCount: number | null;
       ip?: string;
     }
-  | { type: "answer"; questionOrd: number; attemptNo: number; value: string; correct: boolean; points: number }
+  | {
+      type: "answer";
+      questionOrd: number;
+      attemptNo: number;
+      value: string;
+      correct: boolean;
+      points: number;
+      /** A rejudge found it after the pair's solve: neither correct nor wrong. */
+      afterSolve: boolean;
+    }
   | { type: "audit"; ip?: string; userAgent?: string; reason?: string }
   | { type: "page_left"; awayMs: number }
   /** `count` is how many identical pastes in a row the line stands for: 1 for a single one. */
@@ -152,6 +161,7 @@ const answerData = z
     value: z.string(),
     correct: z.boolean(),
     points_awarded: z.number(),
+    after_solve: z.boolean(),
   })
   .transform(
     (raw): FeedDetail => ({
@@ -161,6 +171,7 @@ const answerData = z
       value: raw.value,
       correct: raw.correct,
       points: raw.points_awarded,
+      afterSolve: raw.after_solve,
     }),
   );
 

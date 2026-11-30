@@ -16,6 +16,8 @@ export type AnswerAttemptsLabels = {
   attempt: string;
   correct: string;
   wrong: string;
+  /** An attempt a rejudge found after the pair's solve, which counts for nothing. */
+  afterSolve: string;
   points: string;
   queriesToggle: string;
   noQueries: string;
@@ -144,12 +146,18 @@ const AttemptRow = memo(function AttemptRow({
         >
           {formatSeconds(attempt.submittedAt, { locale })}
         </time>
-        <span className={cn("font-mono text-label uppercase", attempt.correct ? "text-good" : "text-bad")}>
-          {attempt.correct ? labels.correct : labels.wrong}
-        </span>
-        <span className="font-mono text-label text-ink-2 tabular-nums">
-          {fill(labels.points, { n: attempt.points })}
-        </span>
+        {attempt.afterSolve ? (
+          <span className="font-mono text-label text-ink-3 uppercase">{labels.afterSolve}</span>
+        ) : (
+          <>
+            <span className={cn("font-mono text-label uppercase", attempt.correct ? "text-good" : "text-bad")}>
+              {attempt.correct ? labels.correct : labels.wrong}
+            </span>
+            <span className="font-mono text-label text-ink-2 tabular-nums">
+              {fill(labels.points, { n: attempt.points })}
+            </span>
+          </>
+        )}
       </div>
       <p className="min-w-0 font-mono text-data break-words whitespace-pre-wrap text-ink">{attempt.value}</p>
       <button

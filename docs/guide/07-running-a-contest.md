@@ -625,6 +625,46 @@ moves during the save), and no reload is offered under either: reload the page
 yourself. A stale **Archive** still archives a contest the scheduler has
 finished since, because a finished contest may be archived.
 
+#### A reference answer was wrong or missing
+
+Correct the question's answers on its page (**What counts as right**), then
+regrade what was already answered on the **Rejudge** tab
+(`/contests/<id>/rejudge`), offered while the contest runs and once it has
+finished, until it is archived. **Rejudge this question** after the save opens
+it with that question chosen.
+
+1. Choose whom and what: **All participants** or **Chosen participants**,
+   found by login or name one at a time, and **All questions** or **Chosen
+   questions**, one chip per question.
+2. Press **Preview**. Nothing is written yet. The preview counts the
+   participant and question pairs it examined and those that change, the
+   net change in points and, while the contest runs, the questions it
+   reopens. Then it lists the changes: the participants who lose first,
+   then those who gain, with each pair's grade before and after and the
+   participant's total. A row whose grade reads the same on both sides
+   gains or loses by when it was solved, which counts under ICPC and first
+   to solve. A long list shows its first thousand changes; every count
+   still covers them all.
+3. When anybody loses points or a solve, tick **I understand that N
+   participants will lose points or a solve**; then press **Apply
+   rejudge**. The summary that follows leads to the leaderboard, which
+   shows the new grades.
+
+An answer that arrives, or a save of the contest, between the preview and the
+apply refuses the apply and writes nothing: a changed plan is shown in place
+of the old one, to be checked and confirmed again, and a changed contest asks
+for a new preview, as does a changed plan the screen could not read. A rejudge
+that is busy or asked for too often says so; press again a moment later.
+Attempts a rejudge finds after the pair's new solve stay in the monitor's
+attempt history, and in the participant's own report, as "after the solve, not
+counted".
+
+While an apply runs, the participants it regrades wait for it before their
+answers are recorded, a second or two. An answer that waits past the
+participant's deadline is refused as late (`deadline_passed`) unless the
+deadline grace covers the wait (`DEADLINE_GRACE`, five seconds by default), so
+rejudge a running contest while answers are quiet, not in its last minutes.
+
 #### A participant broke their database
 
 1. In a `read_write` contest, ask them to press **Reset database** on the play

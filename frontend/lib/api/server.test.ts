@@ -136,6 +136,19 @@ describe("serverAction", () => {
     expect(state).toEqual({ code: "query_syntax", subject: "orders" });
   });
 
+  test("gives an action's own failure what the refusal carried, for the action to take what it reads", async () => {
+    const carrying = () => {
+      throw new ApiError("rejudge_plan_changed", 409, "changed", "req-1", undefined, undefined, undefined, {
+        preview: { losers: 1 },
+      });
+    };
+
+    const state = await serverAction(async () => carrying(), { failure: (failure) => failure });
+    expect(state).toEqual({ code: "rejudge_plan_changed", data: { preview: { losers: 1 } } });
+    // Without a failure of its own, only the code crosses.
+    expect(await serverAction(async () => carrying())).toEqual({ code: "rejudge_plan_changed" });
+  });
+
   test("shapes a success from the answer, after revalidating what changed", async () => {
     const state = await serverAction(async () => ({ added: 2 }), {
       revalidate: [{ layout: "/contests/c1" }],

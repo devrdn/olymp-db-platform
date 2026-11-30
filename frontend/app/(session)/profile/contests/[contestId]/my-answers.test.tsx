@@ -23,6 +23,7 @@ function attempt(no: number, overrides: Partial<Attempt> = {}): Attempt {
     value: `value ${no}`,
     correct: false,
     points: 0,
+    afterSolve: false,
     submittedAt: "2026-05-14T08:20:00.000Z",
     queries: [],
     moreQueries: 0,

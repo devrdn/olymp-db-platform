@@ -3,6 +3,7 @@ import Link from "next/link";
 import { StateView } from "@/components/product/state-view";
 import { buttonVariants } from "@/components/ui/button";
 import { ScrollBox } from "@/components/ui/scroll-box";
+import { TABLE_HEAD, tableCell } from "@/components/ui/table";
 import { Tag } from "@/components/ui/tag";
 import type { Account, Role } from "@/lib/api/accounts";
 import { ACCOUNTS_PAGE, type AccountStatus } from "@/lib/api/accounts-terms";
@@ -33,9 +34,7 @@ const STATUS_TONE: Record<AccountStatus, "good" | "bad" | "mute"> = {
   deleted: "mute",
 };
 
-const HEAD =
-  "border-b border-line-2 px-(--row-px) py-2.5 font-mono text-label font-medium text-ink-3 uppercase";
-const CELL = "border-b border-line px-(--row-px) py-(--row-py) align-baseline";
+const CELL = tableCell();
 
 export function AccountRegister({
   accounts,
@@ -98,27 +97,27 @@ export function AccountRegister({
           <table className="w-full border-collapse text-left max-narrow:[--row-px:--spacing(2)] wide:min-w-3xl">
             <thead>
               <tr>
-                <th scope="col" className={cn(HEAD, "w-8 pr-0")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-8 pr-0")}>
                   <SelectAllCheckbox
                     ids={accounts.map((account) => account.id)}
                     displays={Object.fromEntries(accounts.map((a) => [a.id, a.login]))}
                     label={t.selection.pickPage}
                   />
                 </th>
-                <th scope="col" className={cn(HEAD, "w-10 pr-0 text-right max-narrow:hidden")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-10 pr-0 text-right max-narrow:hidden")}>
                   {t.columns.index}
                 </th>
-                <th scope="col" className={HEAD}>
+                <th scope="col" className={TABLE_HEAD}>
                   {t.columns.account}
                 </th>
                 {/* As narrow as its widest word on a phone, so the account takes the rest. */}
-                <th scope="col" className={cn(HEAD, "w-40 max-narrow:w-px")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-40 max-narrow:w-px")}>
                   {t.columns.state}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-48 max-wide:hidden")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-48 max-wide:hidden")}>
                   {t.columns.roles}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-44 max-wide:hidden")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-44 max-wide:hidden")}>
                   {t.columns.lastSeen}
                 </th>
               </tr>

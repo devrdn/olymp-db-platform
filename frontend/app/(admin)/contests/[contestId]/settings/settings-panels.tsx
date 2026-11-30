@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 
 import { ActionFooter, ActionForm } from "@/components/product/action-form";
+import { Choices } from "@/components/ui/choices";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Tag } from "@/components/ui/tag";
@@ -93,60 +94,6 @@ function HelpLegend({
         <Tooltip label={dict.chrome.helpLabel}>{help}</Tooltip>
       </span>
     </legend>
-  );
-}
-
-function Choices<T extends string>({
-  name,
-  values,
-  labels,
-  initial,
-  disabled,
-  onPick,
-  unavailable,
-}: {
-  name: string;
-  values: readonly T[];
-  labels: Record<string, string>;
-  initial: T;
-  disabled?: boolean;
-  onPick?: (value: T) => void;
-  /** Values that cannot be chosen now, each with the id of the text saying why. */
-  unavailable?: Partial<Record<T, string>>;
-}) {
-  const [picked, setPicked] = useState<T>(initial);
-
-  return (
-    <div className="flex flex-col gap-2.5">
-      {values.map((value) => {
-        const reasonId = unavailable?.[value];
-        const off = disabled || reasonId !== undefined;
-        return (
-          <label
-            key={value}
-            className={cn(
-              "flex items-center gap-3 text-control",
-              off ? "cursor-not-allowed text-ink-3" : "cursor-pointer text-ink",
-            )}
-          >
-            <input
-              type="radio"
-              name={name}
-              value={value}
-              checked={picked === value}
-              disabled={off}
-              aria-describedby={reasonId}
-              onChange={() => {
-                setPicked(value);
-                onPick?.(value);
-              }}
-              className="size-4 cursor-pointer accent-cta disabled:cursor-not-allowed"
-            />
-            {labels[value]}
-          </label>
-        );
-      })}
-    </div>
   );
 }
 

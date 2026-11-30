@@ -64,6 +64,12 @@ export class ApiError extends Error {
   readonly position?: number;
   /** A 429 or 503 refusal's `Retry-After` in whole seconds, the only form this API sends. */
   readonly retryAfterSeconds?: number;
+  /**
+   * What else the refusal carries beside its error object, as the API sent
+   * it and unread: the plan a rejudge's apply was refused with, under
+   * `preview`. Whoever needs a field parses it.
+   */
+  readonly data?: Record<string, unknown>;
 
   constructor(
     code: string,
@@ -73,6 +79,7 @@ export class ApiError extends Error {
     subject?: string,
     position?: number,
     retryAfterSeconds?: number,
+    data?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -82,6 +89,7 @@ export class ApiError extends Error {
     this.subject = subject;
     this.position = position;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.data = data;
   }
 }
 
@@ -111,6 +119,7 @@ type ErrorEnvelope = {
   // Beside the error object, not inside it.
   subject?: string;
   position?: number;
+  [field: string]: unknown;
 };
 
 /** Sends the request and returns the response when it succeeded; any failure is thrown as an `ApiError`. */
@@ -183,14 +192,16 @@ export async function apiErrorOf(response: Response): Promise<ApiError> {
   try {
     const body = JSON.parse(raw) as ErrorEnvelope;
     if (body?.error?.code) {
+      const { error, subject, position, ...data } = body;
       return new ApiError(
-        body.error.code,
+        error.code,
         response.status,
-        body.error.message,
-        body.error.request_id,
-        typeof body.subject === "string" ? body.subject : undefined,
-        typeof body.position === "number" ? body.position : undefined,
+        error.message,
+        error.request_id,
+        typeof subject === "string" ? subject : undefined,
+        typeof position === "number" ? position : undefined,
         retryAfter(response),
+        Object.keys(data).length > 0 ? data : undefined,
       );
     }
   } catch {

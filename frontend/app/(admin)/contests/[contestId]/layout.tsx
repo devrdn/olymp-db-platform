@@ -5,7 +5,7 @@ import { clarificationQueueSchema } from "@/lib/api/clarifications";
 import { questionListSchema } from "@/lib/api/content";
 import { untranslated } from "@/lib/api/content-terms";
 import { publishCheckSchema, titleIn } from "@/lib/api/contests";
-import { contentEditable } from "@/lib/api/contests-terms";
+import { contentEditable, rejudgeable, rejudgeHref } from "@/lib/api/contests-terms";
 import { PUBLISH_PROBLEMS } from "@/lib/api/publish-gate";
 import { activeDictionary, activeLocale } from "@/lib/i18n/server";
 
@@ -53,7 +53,12 @@ export default async function ContestLayout(props: LayoutProps<"/contests/[conte
     contest.languages.map((l) => l.code),
     dict,
     check,
-    { monitor: contest.mayMonitor, clarify: contest.mayClarify, running: contest.status === "running" },
+    {
+      monitor: contest.mayMonitor,
+      clarify: contest.mayClarify,
+      running: contest.status === "running",
+      rejudge: rejudgeable(contest.status) ? rejudgeHref(contest.id) : undefined,
+    },
   );
 
   return (
@@ -72,6 +77,7 @@ export default async function ContestLayout(props: LayoutProps<"/contests/[conte
             game: t.tabs.game,
             databases: t.tabs.databases,
             standings: t.tabs.leaderboard,
+            rejudge: t.tabs.rejudge,
             monitor: t.tabs.monitor,
             clarifications: t.tabs.clarifications,
           }}
@@ -134,7 +140,7 @@ async function navigation(
   languages: string[],
   dict: Awaited<ReturnType<typeof activeDictionary>>,
   check: ReturnType<typeof publishCheckSchema.parse> | null,
-  offers: { monitor: boolean; clarify: boolean; running: boolean },
+  offers: { monitor: boolean; clarify: boolean; running: boolean; rejudge?: string },
 ): Promise<NavGroup[]> {
   const t = dict.workspace;
 
@@ -173,6 +179,8 @@ async function navigation(
         { href: `${base}/databases`, label: t.tabs.databases },
         // Read during and after the contest.
         { href: `${base}/standings`, label: t.tabs.leaderboard },
+        // Beside the table it rewrites, while a rejudge is possible.
+        ...(offers.rejudge ? [{ href: offers.rejudge, label: t.tabs.rejudge }] : []),
         // Only for holders of contest.monitor.
         ...(offers.monitor ? [{ href: `${base}/monitor`, label: t.tabs.monitor }] : []),
         // Only for holders of contest.clarify; the note is how many questions

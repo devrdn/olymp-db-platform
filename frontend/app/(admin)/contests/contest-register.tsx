@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { TABLE_HEAD, tableCell } from "@/components/ui/table";
 import { Tag } from "@/components/ui/tag";
 import { ContestWindow } from "@/components/product/contest-window";
 import { StateView } from "@/components/product/state-view";
@@ -19,9 +20,7 @@ import { CONTEST_STATUS_TONE } from "@/lib/api/contests-terms";
  */
 
 /* Padding comes from the density tokens, so one register serves comfortable and compact layouts. */
-const HEAD =
-  "border-b border-line-2 px-(--row-px) py-2.5 font-mono text-label font-medium text-ink-3 uppercase";
-const CELL = "border-b border-line px-(--row-px) py-(--row-py) align-baseline";
+const CELL = tableCell();
 
 type RegisterProps = {
   /** Whether to offer "New contest"; the route itself still checks `contest.create`. */
@@ -88,22 +87,22 @@ export function ContestRegister({
           <table className="w-full min-w-lg border-collapse text-left wide:min-w-3xl">
             <thead>
               <tr>
-                <th scope="col" className={cn(HEAD, "w-10 pr-0 text-right")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-10 pr-0 text-right")}>
                   {t.columns.index}
                 </th>
-                <th scope="col" className={HEAD}>
+                <th scope="col" className={TABLE_HEAD}>
                   {t.columns.contest}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-36")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-36")}>
                   {t.columns.state}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-32 max-wide:hidden")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-32 max-wide:hidden")}>
                   {t.columns.enrollment}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-40 max-wide:hidden")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-40 max-wide:hidden")}>
                   {t.columns.mode}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-52")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-52")}>
                   {t.columns.starts}
                 </th>
               </tr>

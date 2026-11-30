@@ -54,6 +54,16 @@ describe("outcome", () => {
     expect(Object.keys(bare).sort()).toEqual(["code", "ok"]);
   });
 
+  test("keeps what a refusal carries beside its error object", async () => {
+    const fetchImpl = refusing(409, { error: { code: "rejudge_plan_changed", message: "" }, preview: { losers: 1 } });
+
+    expect(await outcome(() => request("/contests/c1/rejudge", { fetchImpl }))).toEqual({
+      ok: false,
+      code: "rejudge_plan_changed",
+      data: { preview: { losers: 1 } },
+    });
+  });
+
   test("counts a gateway's page, a dead network and a deadline as unreachable", async () => {
     const gateway: typeof fetch = async () => new Response("<html>502 Bad Gateway</html>", { status: 502 });
     const down: typeof fetch = async () => {

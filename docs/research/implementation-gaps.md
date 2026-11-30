@@ -42,7 +42,7 @@ priority" (`docs/ARCHITECTURE.md:4031`).
 | P3 | Publication and start do not check that the game is built (`Service.Ready` test-only) | Partial | Provisioning | `docs/ARCHITECTURE.md:596-597`, `:1067-1069` |
 | P4 | A hidden question can never reach a participant once the contest runs | Partial | Contests | `docs/ARCHITECTURE.md:1053-1057` |
 | P5 | A manager without `contest.create` has no list showing their contest | Partial | Contests + UI | `docs/guide/02-use-cases.md:264` |
-| P6 | Endpoints with no screen: delete a draft, extend grace, and the correction of reference answers after the start (PUT answers) | Partial | Staff UI | `docs/guide/02-use-cases.md:269,332` |
+| P6 | Endpoints with no screen: delete a draft, extend grace, and the correction of reference answers after the start (PUT answers) | Closed | Staff UI | `docs/guide/02-use-cases.md:269,332` |
 | P7 | Contest package: export without import | Partial | Contests | `docs/ARCHITECTURE.md:4121-4128` (§15 item 12) |
 | P8 | "Reset my database": `provisioning.Service.Reset` has no caller | Partial | Provisioning + UI | `docs/ARCHITECTURE.md:483-487` |
 | P9 | Audit screen cannot filter by actor or entity id | Partial | Staff UI | `docs/ARCHITECTURE.md:4035-4042` (§15 item 8) |
@@ -404,6 +404,13 @@ current code, not of `265c8653`.
 Impact: an organiser cannot delete an abandoned draft, and cannot keep a
 finished contest's databases past the grace period without calling the API by
 hand.
+
+Closed: every route in the table has its screen. The settings tab deletes a
+draft (`deleteDraftAction`) and extends a finished contest's grace
+(`extendGraceAction`). Once the contest has started, the question's page opens
+its answers block alone and saves it through `PUT /questions/{id}/answers`
+(`saveAnswersAction`). The **Rejudge** tab (`/contests/{id}/rejudge`) sends
+both rejudge routes (`rejudgeAction`).
 
 ### P7. Contest package import
 

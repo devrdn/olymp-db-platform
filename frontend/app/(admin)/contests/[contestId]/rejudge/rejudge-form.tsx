@@ -1,0 +1,566 @@
+"use client";
+
+import { useId, useState } from "react";
+
+import { ActionButton, ActionForm, ActionOutcome } from "@/components/product/action-form";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Choices } from "@/components/ui/choices";
+import { InlineLink } from "@/components/ui/inline-link";
+import { ScrollBox } from "@/components/ui/scroll-box";
+import { TABLE_HEAD, tableCell } from "@/components/ui/table";
+import { ToggleChip } from "@/components/ui/toggle-chip";
+import { REJUDGE_MAX_REGISTRATIONS } from "@/lib/api/contests-terms";
+import type { RejudgeChange, RejudgePlan } from "@/lib/api/rejudge";
+import type { Locale } from "@/lib/i18n/config";
+import type { Dictionary } from "@/lib/i18n/dictionary";
+import type { ErrorSentences } from "@/lib/i18n/errors";
+import { fill, isolate } from "@/lib/i18n/fill";
+import { plural } from "@/lib/i18n/plural";
+import { cn } from "@/lib/utils";
+
+import { PersonPicker, type Candidate } from "../person-picker";
+import { ReloadWhenChanged } from "../reload-when-changed";
+import { rejudgeAction, type RejudgeState } from "./actions";
+import { sameScope, scopeFields, type RejudgeScope } from "./scope";
+
+export type RejudgeDict = {
+  rejudge: Dictionary["workspace"]["rejudge"];
+  picker: Dictionary["workspace"]["people"]["picker"];
+  reload: string;
+  errors: ErrorSentences;
+};
+
+/** A question as the screen names it: by its number in the contest. */
+export type RejudgeQuestion = { id: string; ord: number };
+
+type Labels = Dictionary["workspace"]["rejudge"];
+
+const AXES = ["all", "chosen"] as const;
+
+const CELL = tableCell();
+
+/**
+ * Sends the form without the state on screen: React hands a server action
+ * the previous state with every call, and a plan lists up to a thousand
+ * changes the action never reads.
+ */
+function send(_previous: RejudgeState, form: FormData): Promise<RejudgeState> {
+  return rejudgeAction({}, form);
+}
+
+/**
+ * Whose answers to which questions a rejudge grades again, its preview and its
+ * apply. The scope is chosen outside the form, whose hidden fields carry it, so
+ * a preview that worked does not reset the choice.
+ */
+export function RejudgeForm({
+  contestId,
+  running,
+  questions,
+  showPoints,
+  initialQuestion,
+  locale,
+  dict,
+}: {
+  contestId: string;
+  /** The contest still runs, so a pair that loses its solve can be answered again. */
+  running: boolean;
+  questions: RejudgeQuestion[];
+  /** False under ICPC, which keeps no points: the screen speaks of solves alone. */
+  showPoints: boolean;
+  /** Preselected, from the question editor's link. */
+  initialQuestion?: string;
+  locale: Locale;
+  dict: RejudgeDict;
+}) {
+  const t = dict.rejudge;
+  const ids = useId();
+  const [everybody, setEverybody] = useState(true);
+  const [people, setPeople] = useState<Candidate[]>([]);
+  const [everyQuestion, setEveryQuestion] = useState(initialQuestion === undefined);
+  const [chosenQuestions, setChosenQuestions] = useState<string[]>(initialQuestion ? [initialQuestion] : []);
+
+  const scope: RejudgeScope = {
+    registrations: everybody ? "all" : people.map((person) => person.id),
+    questions: everyQuestion ? "all" : chosenQuestions,
+  };
+  const ready = (everybody || people.length > 0) && (everyQuestion || chosenQuestions.length > 0);
+
+  return (
+    <div className="flex flex-col gap-8">
+      <fieldset className="flex flex-col gap-3">
+        <legend className="pb-2 font-mono text-label text-ink-3 uppercase">{t.participants.legend}</legend>
+        <Choices
+          name={`${ids}-participants`}
+          values={AXES}
+          labels={t.participants.axis}
+          initial="all"
+          onPick={(axis) => setEverybody(axis === "all")}
+        />
+        {everybody ? null : (
+          <ChosenPeople contestId={contestId} people={people} onChange={setPeople} dict={dict} />
+        )}
+      </fieldset>
+
+      <fieldset className="flex flex-col gap-3">
+        <legend className="pb-2 font-mono text-label text-ink-3 uppercase">{t.questions.legend}</legend>
+        <Choices
+          name={`${ids}-questions`}
+          values={AXES}
+          labels={t.questions.axis}
+          initial={everyQuestion ? "all" : "chosen"}
+          onPick={(axis) => setEveryQuestion(axis === "all")}
+        />
+        {everyQuestion ? null : (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {questions.map((question) => {
+                const pressed = chosenQuestions.includes(question.id);
+                return (
+                  <ToggleChip
+                    key={question.id}
+                    pressed={pressed}
+                    onClick={() =>
+                      setChosenQuestions((chosen) =>
+                        pressed ? chosen.filter((id) => id !== question.id) : [...chosen, question.id],
+                      )
+                    }
+                  >
+                    {fill(t.questions.chip, { n: question.ord })}
+                  </ToggleChip>
+                );
+              })}
+            </div>
+            {chosenQuestions.length === 0 ? <p className="text-small text-ink-3">{t.questions.none}</p> : null}
+          </div>
+        )}
+      </fieldset>
+
+      <ActionForm
+        action={send}
+        fields={{ contestId, ...scopeFields(scope) }}
+        errors={dict.errors}
+        className="flex flex-col gap-6 border-t border-line pt-6"
+      >
+        {(state) => (
+          <PlanPanel
+            state={state}
+            scope={scope}
+            ready={ready}
+            contestId={contestId}
+            running={running}
+            questions={questions}
+            showPoints={showPoints}
+            locale={locale}
+            dict={dict}
+          />
+        )}
+      </ActionForm>
+    </div>
+  );
+}
+
+/** The chosen participants, found one at a time, each removable. */
+function ChosenPeople({
+  contestId,
+  people,
+  onChange,
+  dict,
+}: {
+  contestId: string;
+  people: Candidate[];
+  onChange: (next: Candidate[]) => void;
+  dict: RejudgeDict;
+}) {
+  const t = dict.rejudge.participants;
+  const full = people.length >= REJUDGE_MAX_REGISTRATIONS;
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="max-w-96">
+        <PersonPicker
+          id="rejudgeParticipant"
+          source="participants"
+          onPick={(person) => {
+            if (!people.some((chosen) => chosen.id === person.id)) onChange([...people, person]);
+          }}
+          disabled={full}
+          contestId={contestId}
+          label={t.search}
+          placeholder={t.placeholder}
+          helpText={full ? t.full : t.help}
+          searchingText={dict.picker.searching}
+          noResultsText={dict.picker.noResults}
+          searchFailedText={dict.picker.searchFailed}
+          changeText={dict.picker.change}
+          selectedTemplate={dict.picker.selected}
+        />
+      </div>
+
+      {people.length === 0 ? (
+        <p className="text-small text-ink-3">{t.none}</p>
+      ) : (
+        <ul className="flex flex-col border-t border-line">
+          {people.map((person) => (
+            <li key={person.id} className="flex items-baseline justify-between gap-3 border-b border-line py-1.5">
+              <span className="min-w-0">
+                <span className="text-row text-ink">{person.fullName}</span>{" "}
+                <span className="font-mono text-data text-ink-3">{person.login}</span>
+              </span>
+              <Button
+                type="button"
+                variant="quiet"
+                size="sm"
+                aria-label={fill(t.removeNamed, { name: isolate(person.fullName || person.login) })}
+                onClick={() => onChange(people.filter((chosen) => chosen.id !== person.id))}
+              >
+                {t.remove}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** A plan on screen, and the scope it is of. */
+type Shown = { plan: RejudgePlan; scope: RejudgeScope; applied: boolean };
+
+/** Refusals of a plan that has moved since its preview: only a new preview can be applied. */
+const MOVED = ["contest_changed", "rejudge_plan_changed"];
+
+/** Refusals after which the plan on screen can never be applied: the moved ones, and a contest no longer rejudgeable. */
+const PLAN_GONE = [...MOVED, "rejudge_not_available"];
+
+/**
+ * The plan to show for the form's state. A state that carries one shows it,
+ * the fresh plan of a `rejudge_plan_changed` included; a refusal in
+ * `PLAN_GONE` that carries none drops it; any other refusal keeps the one on
+ * screen, so a busy server is answered by pressing again.
+ */
+function useShown(state: RejudgeState): Shown | undefined {
+  const [seen, setSeen] = useState(state);
+  const [shown, setShown] = useState<Shown | undefined>(undefined);
+  if (state !== seen) {
+    setSeen(state);
+    if (state.plan && state.scope) {
+      setShown({ plan: state.plan, scope: state.scope, applied: state.applied === true });
+    } else if (state.code !== undefined && PLAN_GONE.includes(state.code)) {
+      setShown(undefined);
+    }
+  }
+  return shown;
+}
+
+function PlanPanel({
+  state,
+  scope,
+  ready,
+  contestId,
+  running,
+  questions,
+  showPoints,
+  locale,
+  dict,
+}: {
+  state: RejudgeState;
+  scope: RejudgeScope;
+  ready: boolean;
+  contestId: string;
+  running: boolean;
+  questions: RejudgeQuestion[];
+  showPoints: boolean;
+  locale: Locale;
+  dict: RejudgeDict;
+}) {
+  const t = dict.rejudge;
+  const shown = useShown(state);
+  // An applied plan stays as the record of what was written; any other is
+  // shown only for the scope it was previewed for.
+  const current = shown && (shown.applied || sameScope(shown.scope, scope)) ? shown : undefined;
+  const [pressed, setPressed] = useState<"preview" | "apply">("preview");
+
+  return (
+    <>
+      <div className="flex flex-col gap-2">
+        <ActionButton
+          name="intent"
+          value="preview"
+          variant={current && !current.applied ? "secondary" : "primary"}
+          className="self-start"
+          disabled={!ready}
+          pendingLabel={pressed === "preview" ? t.previewing : undefined}
+          onClick={() => setPressed("preview")}
+        >
+          {t.preview}
+        </ActionButton>
+        <ActionOutcome>
+          {state.code !== undefined && MOVED.includes(state.code) && !state.plan ? (
+            <p className="text-ink-2">{t.previewAgain}</p>
+          ) : null}
+        </ActionOutcome>
+        <ReloadWhenChanged label={dict.reload} />
+        {shown && !current ? <p className="max-w-body text-small text-warn">{t.scopeChanged}</p> : null}
+      </div>
+
+      {current?.applied ? (
+        <div role="status" className="flex flex-col gap-4">
+          <p className="max-w-body text-body text-good">{t.applied}</p>
+          <Facts plan={current.plan} running={running} showPoints={showPoints} t={t} />
+          <InlineLink href={`/contests/${contestId}/standings`} className="self-start">
+            {t.standings}
+          </InlineLink>
+        </div>
+      ) : current ? (
+        <PlanView
+          key={current.plan.planDigest}
+          plan={current.plan}
+          running={running}
+          questions={questions}
+          showPoints={showPoints}
+          locale={locale}
+          applying={pressed === "apply"}
+          onApply={() => setPressed("apply")}
+          t={t}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * The counts of a plan, each whole even when its list is cut short. The
+ * reopened count only while the contest runs: once it has finished, nobody
+ * can answer a reopened question.
+ */
+function Facts({
+  plan,
+  running,
+  showPoints,
+  t,
+}: {
+  plan: RejudgePlan;
+  running: boolean;
+  showPoints: boolean;
+  t: Labels;
+}) {
+  const facts: [string, number][] = [
+    [t.facts.examined, plan.pairsExamined],
+    [t.facts.changed, plan.pairsChanged],
+    ...(running ? [[t.facts.reopened, plan.reopened] as [string, number]] : []),
+    ...(showPoints ? [[t.facts.net, plan.netPoints] as [string, number]] : []),
+  ];
+  return (
+    <dl className="flex flex-wrap gap-x-8 gap-y-3">
+      {facts.map(([label, value]) => (
+        <div key={label} className="flex flex-col gap-0.5">
+          <dt className="font-mono text-label text-ink-3 uppercase">{label}</dt>
+          <dd className="font-mono text-data text-ink tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/**
+ * A previewed plan: its counts, its changes in the API's order (the losers,
+ * then the gainers, then the pairs that do neither, split by the counts), and
+ * the apply, which waits for the organiser to accept the losses when anybody
+ * loses. Keyed by the plan's digest, so a new plan asks again.
+ */
+function PlanView({
+  plan,
+  running,
+  questions,
+  showPoints,
+  locale,
+  applying,
+  onApply,
+  t,
+}: {
+  plan: RejudgePlan;
+  running: boolean;
+  questions: RejudgeQuestion[];
+  showPoints: boolean;
+  locale: Locale;
+  applying: boolean;
+  onApply: () => void;
+  t: Labels;
+}) {
+  const [accepted, setAccepted] = useState(false);
+  const confirmId = useId();
+  const losers = plan.changes.slice(0, plan.losers);
+  const gainers = plan.changes.slice(plan.losers, plan.losers + plan.gainers);
+  const neither = plan.changes.slice(plan.losers + plan.gainers);
+  const mustAccept = plan.losingParticipants > 0;
+  // Where the contest ranks by when a question was solved, a pair can gain or
+  // lose with the same grade either side, its solve moved to another attempt;
+  // the plan carries no attempt numbers to show.
+  const groups: [string, RejudgeChange[], string | undefined][] = [
+    [plural(t.losing, plan.losingParticipants, locale), losers, t.movedSolve.losing],
+    [plural(t.gaining, plan.gainingParticipants, locale), gainers, t.movedSolve.gaining],
+    [t.neither, neither, undefined],
+  ];
+
+  return (
+    <div className="flex flex-col gap-6">
+      <Facts plan={plan} running={running} showPoints={showPoints} t={t} />
+
+      {plan.pairsChanged === 0 ? (
+        <p className="max-w-body text-body text-ink-2">{t.nothing}</p>
+      ) : (
+        <>
+          {plan.changesTruncated ? (
+            <p className="max-w-body text-small text-warn">
+              {fill(t.truncated, { shown: plan.changes.length, total: plan.pairsChanged })}
+            </p>
+          ) : null}
+
+          {groups.map(([heading, changes, moved]) =>
+            changes.length === 0 ? null : (
+              <ChangeTable
+                key={heading}
+                heading={heading}
+                note={changes.some(sameGrade) ? moved : undefined}
+                changes={changes}
+                questions={questions}
+                showPoints={showPoints}
+                t={t}
+              />
+            ),
+          )}
+
+          <input type="hidden" name="expectedVersion" value={plan.contestVersion} />
+          <input type="hidden" name="planDigest" value={plan.planDigest} />
+          {mustAccept ? (
+            <label htmlFor={confirmId} className="flex cursor-pointer items-center gap-2 text-body text-ink">
+              <Checkbox id={confirmId} checked={accepted} onCheckedChange={(value) => setAccepted(value === true)} />
+              {plural(t.confirm, plan.losingParticipants, locale)}
+            </label>
+          ) : null}
+          {mustAccept && accepted ? <input type="hidden" name="confirmLosses" value="true" /> : null}
+
+          <ActionButton
+            name="intent"
+            value="apply"
+            variant={mustAccept ? "danger" : "primary"}
+            className="self-start"
+            disabled={mustAccept && !accepted}
+            pendingLabel={applying ? t.applying : undefined}
+            onClick={onApply}
+          >
+            {t.apply}
+          </ActionButton>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Whether a change reads the same before and after: the solve itself moved. */
+function sameGrade(change: RejudgeChange): boolean {
+  return change.correctBefore === change.correctAfter && change.pointsBefore === change.pointsAfter;
+}
+
+/** One group of changed pairs, with what the screen adds under its heading. */
+function ChangeTable({
+  heading,
+  note,
+  changes,
+  questions,
+  showPoints,
+  t,
+}: {
+  heading: string;
+  note?: string;
+  changes: RejudgeChange[];
+  questions: RejudgeQuestion[];
+  showPoints: boolean;
+  t: Labels;
+}) {
+  const headingId = useId();
+  const ord = new Map(questions.map((question) => [question.id, question.ord]));
+
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-3">
+      <h3 id={headingId} className="text-h3 text-ink">
+        {heading}
+      </h3>
+      {note ? <p className="max-w-body text-small text-ink-3">{note}</p> : null}
+      <ScrollBox>
+        <table className="w-full min-w-xl border-collapse text-left">
+          <thead>
+            <tr>
+              <th scope="col" className={TABLE_HEAD}>
+                {t.columns.participant}
+              </th>
+              <th scope="col" className={cn(TABLE_HEAD, "w-20")}>
+                {t.columns.question}
+              </th>
+              <th scope="col" className={cn(TABLE_HEAD, "w-28")}>
+                {t.columns.before}
+              </th>
+              <th scope="col" className={cn(TABLE_HEAD, "w-28")}>
+                {t.columns.after}
+              </th>
+              {showPoints ? (
+                <th scope="col" className={cn(TABLE_HEAD, "w-32 text-right")}>
+                  {t.columns.total}
+                </th>
+              ) : null}
+            </tr>
+          </thead>
+          <tbody>
+            {changes.map((change) => {
+              const n = ord.get(change.questionId);
+              return (
+                <tr key={`${change.registrationId} ${change.questionId}`}>
+                  <th scope="row" className={cn(CELL, "text-left font-normal text-row text-ink")}>
+                    {change.participantName || <span className="text-ink-3">{t.unnamed}</span>}
+                  </th>
+                  <td className={cn(CELL, "font-mono text-data text-ink-2")}>
+                    {n === undefined ? "—" : fill(t.questions.chip, { n })}
+                  </td>
+                  <td className={CELL}>
+                    <Grade correct={change.correctBefore} points={change.pointsBefore} showPoints={showPoints} t={t} />
+                  </td>
+                  <td className={CELL}>
+                    <Grade correct={change.correctAfter} points={change.pointsAfter} showPoints={showPoints} t={t} />
+                  </td>
+                  {showPoints ? (
+                    <td className={cn(CELL, "text-right font-mono text-data text-ink-2 tabular-nums")}>
+                      {fill(t.total, { from: change.totalBefore, to: change.totalAfter })}
+                    </td>
+                  ) : null}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </ScrollBox>
+    </section>
+  );
+}
+
+function Grade({
+  correct,
+  points,
+  showPoints,
+  t,
+}: {
+  correct: boolean;
+  points: number;
+  showPoints: boolean;
+  t: Labels;
+}) {
+  return (
+    <span className="flex items-baseline gap-2 font-mono text-data">
+      <span className={cn("text-label uppercase", correct ? "text-good" : "text-bad")}>
+        {correct ? t.correct : t.wrong}
+      </span>
+      {showPoints ? <span className="text-ink-2 tabular-nums">{points}</span> : null}
+    </span>
+  );
+}

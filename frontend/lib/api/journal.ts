@@ -57,6 +57,7 @@ const attemptSchema = z
     value: z.string(),
     correct: z.boolean(),
     points_awarded: z.number(),
+    after_solve: z.boolean(),
     submitted_at: z.string(),
     queries: z.array(loggedQuerySchema),
     more_queries: z.number(),
@@ -68,6 +69,8 @@ const attemptSchema = z
     value: raw.value,
     correct: raw.correct,
     points: raw.points_awarded,
+    /** A rejudge found it after the pair's solve: neither correct nor wrong, and not counted. */
+    afterSolve: raw.after_solve,
     submittedAt: raw.submitted_at,
     /** The queries that led to the attempt, oldest first. */
     queries: raw.queries,

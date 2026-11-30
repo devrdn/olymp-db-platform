@@ -16,40 +16,55 @@ import { fill } from "@/lib/i18n/fill";
  */
 const SEARCH_PAUSE_MS = 300;
 
-/** A directory entry. `email` is empty for an account without one. */
-export type Candidate = { userId: string; login: string; fullName: string; email: string };
+/**
+ * A person found. `id` is the account's for the directory and the
+ * registration's for the participants; `email` is empty for an account
+ * without one, and for a participant, whose list carries none.
+ */
+export type Candidate = { id: string; login: string; fullName: string; email: string };
 
-function isRawCandidate(
-  value: unknown,
-): value is { user_id: string; login: string; full_name: string; email?: string } {
-  if (!value || typeof value !== "object") return false;
-  const v = value as Record<string, unknown>;
-  return (
-    typeof v.user_id === "string" &&
-    typeof v.login === "string" &&
-    typeof v.full_name === "string" &&
-    (v.email === undefined || typeof v.email === "string")
-  );
-}
+/** How many participants one search shows: a popup's worth. */
+const PARTICIPANT_MATCHES = 20;
+
+/**
+ * Where the picker searches: every account in the directory, which appoints
+ * staff and enrols people, or the contest's own participants, by the
+ * registration their answers are kept under.
+ */
+const SOURCES = {
+  directory: {
+    path: (contestId: string, query: string) => `/contests/${contestId}/people/directory?q=${query}`,
+    id: "user_id",
+    // Below the server's minimum the answer is always empty, so do not ask.
+    minLength: MIN_DIRECTORY_QUERY_LENGTH,
+  },
+  participants: {
+    path: (contestId: string, query: string) =>
+      `/contests/${contestId}/participants?q=${query}&limit=${PARTICIPANT_MATCHES}`,
+    id: "registration_id",
+    minLength: 1,
+  },
+} as const;
+
+export type PersonSource = keyof typeof SOURCES;
 
 /**
  * Parsed by hand: importing the zod schemas would ship zod's parser to the
  * browser for four fields.
  */
-function parseDirectory(payload: unknown): Candidate[] {
+function parseCandidates(payload: unknown, idField: string): Candidate[] {
   if (!payload || typeof payload !== "object") return [];
   const items = (payload as Record<string, unknown>).items;
   if (!Array.isArray(items)) return [];
-  return items
-    .filter(isRawCandidate)
-    .map((raw) => ({
-      userId: raw.user_id,
-      login: raw.login,
-      fullName: raw.full_name,
-      // Omitted (`omitempty`) for an account with none; read as an empty
-      // string.
-      email: raw.email ?? "",
-    }));
+  return items.flatMap((item: unknown) => {
+    if (!item || typeof item !== "object") return [];
+    const raw = item as Record<string, unknown>;
+    const { [idField]: id, login, full_name: fullName, email } = raw;
+    if (typeof id !== "string" || typeof login !== "string" || typeof fullName !== "string") return [];
+    if (email !== undefined && typeof email !== "string") return [];
+    // Omitted (`omitempty`) for an account with none; read as an empty string.
+    return [{ id, login, fullName, email: email ?? "" }];
+  });
 }
 
 /** The popup's second line: the login, plus the email when there is one. */
@@ -58,17 +73,34 @@ function describeCandidate(candidate: Candidate): string {
 }
 
 function toOption(candidate: Candidate): ComboboxOption<Candidate> {
-  return { key: candidate.userId, value: candidate, label: candidate.fullName, description: describeCandidate(candidate) };
+  return { key: candidate.id, value: candidate, label: candidate.fullName, description: describeCandidate(candidate) };
 }
+
+/** One of the two, so a choice always lands somewhere and only once. */
+type WhereTheChoiceGoes =
+  | {
+      /** The hidden field that holds the choice. */
+      name: string;
+      onPick?: never;
+    }
+  | {
+      /** Hands each choice on and clears the field for the next, instead of holding one. */
+      onPick: (person: Candidate) => void;
+      name?: never;
+    };
 
 /**
  * Search by login, name or email, choose one, submit the id. Shared by the
- * staff form and the one-person participant form; bulk import is a separate
+ * staff form, the one-person participant form and the rejudge screen, which
+ * picks participants one after another (`onPick`); bulk import is a separate
  * textarea.
  */
 export function PersonPicker({
   id,
   name,
+  source = "directory",
+  onPick,
+  disabled,
   contestId,
   label,
   placeholder,
@@ -82,8 +114,8 @@ export function PersonPicker({
   helpLabel,
 }: {
   id: string;
-  /** The hidden field's name. */
-  name: string;
+  source?: PersonSource;
+  disabled?: boolean;
   contestId: string;
   label: string;
   placeholder: string;
@@ -97,7 +129,7 @@ export function PersonPicker({
   /** Passed through to `Combobox`. */
   help?: string;
   helpLabel?: string;
-}) {
+} & WhereTheChoiceGoes) {
   const [inputValue, setInputValue] = useState("");
   const [options, setOptions] = useState<Candidate[]>([]);
   const [chosen, setChosen] = useState<ComboboxOption<Candidate> | null>(null);
@@ -110,11 +142,12 @@ export function PersonPicker({
   // (`react-hooks/refs`).
   const runSearchRef = useRef<Debounced<[string]> | null>(null);
 
+  const searched = SOURCES[source];
+
   useEffect(() => {
     const debounced = debounce((query: string) => {
       const trimmed = query.trim();
-      // Below the server's minimum the answer is always empty, so do not ask.
-      if (trimmed.length < MIN_DIRECTORY_QUERY_LENGTH) {
+      if (trimmed.length < searched.minLength) {
         generation.current += 1;
         setOptions([]);
         setLoading(false);
@@ -126,10 +159,10 @@ export function PersonPicker({
       setLoading(true);
       setFailed(false);
 
-      browserRequest(`/contests/${contestId}/people/directory?q=${encodeURIComponent(trimmed)}`)
+      browserRequest(searched.path(contestId, encodeURIComponent(trimmed)))
         .then((payload) => {
           if (thisGeneration !== generation.current) return;
-          setOptions(parseDirectory(payload));
+          setOptions(parseCandidates(payload, searched.id));
         })
         .catch((error: unknown) => {
           if (thisGeneration !== generation.current) return;
@@ -150,7 +183,7 @@ export function PersonPicker({
       debounced.cancel();
       runSearchRef.current = null;
     };
-  }, [contestId]);
+  }, [contestId, searched]);
 
   function runSearch(query: string) {
     runSearchRef.current?.(query);
@@ -174,14 +207,19 @@ export function PersonPicker({
         }}
         value={chosen}
         onValueChange={(next) => {
-          setChosen(next);
           if (next) runSearchRef.current?.cancel();
+          if (next && onPick) {
+            onPick(next.value);
+            setInputValue("");
+            setOptions([]);
+            return;
+          }
+          setChosen(next);
         }}
         placeholder={placeholder}
+        disabled={disabled}
         // "No matches" only once an answer came back for the current text.
-        emptyMessage={
-          loading || inputValue.trim().length < MIN_DIRECTORY_QUERY_LENGTH ? "" : noResultsText
-        }
+        emptyMessage={loading || inputValue.trim().length < searched.minLength ? "" : noResultsText}
         statusMessage={status}
         describedBy={`${id}-help`}
         help={help}
@@ -211,7 +249,7 @@ export function PersonPicker({
         </Button>
       ) : null}
 
-      <input type="hidden" name={name} value={chosen?.value.userId ?? ""} />
+      {name === undefined ? null : <input type="hidden" name={name} value={chosen?.value.id ?? ""} />}
     </div>
   );
 }

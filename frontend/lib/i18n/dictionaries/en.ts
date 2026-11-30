@@ -378,6 +378,7 @@ const en = {
         attempt: "Attempt {n}",
         correct: "correct",
         wrong: "wrong",
+        afterSolve: "after the solve, not counted",
         points: "{n} pts",
         queriesToggle: "Queries that led to it: {n}",
         noQueries: "No queries since your previous attempt.",
@@ -433,6 +434,7 @@ const en = {
       leaderboard: "Leaderboard",
       monitor: "Monitoring",
       clarifications: "Participant questions",
+      rejudge: "Rejudge",
     },
     /**
      * The organiser's monitoring screen: the participants table and the live
@@ -613,6 +615,7 @@ const en = {
         describe: {
           answerCorrect: "Question {n}, attempt {attempt}: correct",
           answerWrong: "Question {n}, attempt {attempt}: wrong",
+          answerAfterSolve: "Question {n}, attempt {attempt}: after the solve, not counted",
           pageLeft: "Away from the page for {duration}",
           paste: "Pasted {chars} characters into {target}",
           pasteRepeated: "Pasted {chars} characters into {target}, {count} times in a row",
@@ -693,6 +696,7 @@ const en = {
           attempt: "Attempt {n}",
           correct: "correct",
           wrong: "wrong",
+          afterSolve: "after the solve, not counted",
           points: "{n} pts",
           queriesToggle: "Queries that led to it: {n}",
           noQueries: "No queries since the previous attempt.",
@@ -1162,6 +1166,66 @@ const en = {
         rejudge: "Rejudge this question",
         choiceCapExceeded: "With these answers the attempt limit no longer stops anybody trying the options one after another until a correct one comes up: the limit must be at most the number of options minus the number of correct options. It can no longer change, since the contest has started, so the answers are saved all the same.",
       },
+    },
+    /**
+     * Grading the answers already given again, by the reference answers as
+     * they are now: a preview of who gains and who loses, then the apply.
+     * "Losing" covers points and, where the contest scores none, the solve.
+     */
+    rejudge: {
+      heading: "Rejudge",
+      lede: "Grade the answers already given again, by the reference answers as they are now. The preview shows who gains and who loses; nothing changes until you apply it.",
+      participants: {
+        legend: "Participants",
+        axis: { all: "All participants", chosen: "Chosen participants" },
+        search: "Add a participant",
+        placeholder: "Login or name",
+        help: "Each participant you choose joins the list below.",
+        none: "Nobody is chosen yet.",
+        remove: "Remove",
+        removeNamed: "Remove {name} from the list",
+        full: "One rejudge names at most {rejudgeMaxRegistrations} participants. To rejudge more, choose all of them.",
+      },
+      questions: {
+        legend: "Questions",
+        axis: { all: "All questions", chosen: "Chosen questions" },
+        chip: "Q{n}",
+        none: "Choose at least one question.",
+      },
+      preview: "Preview",
+      previewing: "Previewing…",
+      scopeChanged: "The choice changed since this preview. Preview again to see what the rejudge would change now.",
+      previewAgain: "Preview again to see what the rejudge would change now.",
+      facts: {
+        examined: "Participant and question pairs examined",
+        changed: "Pairs that change",
+        reopened: "Reopened during the contest",
+        net: "Net change in points",
+      },
+      nothing: "Nothing would change: every answer in this choice is already graded by the reference answers as they are.",
+      losing: { one: "Losing: {n} participant", few: "Losing: {n} participants", many: "Losing: {n} participants", other: "Losing: {n} participants" },
+      gaining: { one: "Gaining: {n} participant", few: "Gaining: {n} participants", many: "Gaining: {n} participants", other: "Gaining: {n} participants" },
+      neither: "Changed without gaining or losing",
+      movedSolve: {
+        losing: "A row whose grade reads the same before and after loses by its solve, which now comes at a later attempt.",
+        gaining: "A row whose grade reads the same before and after gains by its solve, which now comes at an earlier attempt.",
+      },
+      columns: { participant: "Participant", question: "Question", before: "Before", after: "After", total: "Total" },
+      correct: "correct",
+      wrong: "wrong",
+      total: "{from} → {to}",
+      unnamed: "Unnamed participant",
+      truncated: "The list shows the first {shown} of {total} changes; every count above covers them all.",
+      confirm: {
+        one: "I understand that {n} participant will lose points or a solve",
+        few: "I understand that {n} participants will lose points or a solve",
+        many: "I understand that {n} participants will lose points or a solve",
+        other: "I understand that {n} participants will lose points or a solve",
+      },
+      apply: "Apply rejudge",
+      applying: "Applying…",
+      applied: "Rejudge applied. The leaderboard and the participants' results show the new grades.",
+      standings: "Open the leaderboard",
     },
     people: {
       heading: "People",

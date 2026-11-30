@@ -18,6 +18,8 @@ import {
   contentEditable,
   MAX_PENALTY_PCT,
   MAX_QUESTION_TITLE_CHARS,
+  rejudgeHref,
+  showsPoints,
 } from "@/lib/api/contests-terms";
 import type { Dictionary } from "@/lib/i18n/dictionary";
 import { fill } from "@/lib/i18n/fill";
@@ -75,7 +77,7 @@ export function QuestionEditor({
           editable={editable}
           answersOnly={answersOnly}
           state={state}
-          rejudgeHref={`/contests/${contest.id}/rejudge?question=${question.id}`}
+          rejudgeHref={rejudgeHref(contest.id, question.id)}
           sequentialActive={sequentialActive}
           scoring={scoring}
           otherVisibleQuestions={otherVisibleQuestions}
@@ -222,7 +224,7 @@ function ShapeSection({
   // resubmitted (hidden input below), so reverting the mode before the start
   // finds it unchanged: ICPC ignores points and penalty, first to solve the
   // penalty.
-  const showPoints = scoring !== "icpc";
+  const showPoints = showsPoints(scoring);
   const showPenalty = scoring === "points";
 
   // Mirrored only for the live preview and warning; the inputs stay

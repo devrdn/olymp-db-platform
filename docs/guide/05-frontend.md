@@ -359,7 +359,9 @@ Patterns an action must follow:
 - **Return a code, not text.** `serverAction` turns a failure into
   `{ code }`: the API's code, or `unreachable` when the API never answered.
   Nothing else of a refusal reaches the browser unless the action's
-  `failure` names it (the `subject` a sentence quotes).
+  `failure` names it (the `subject` a sentence quotes, or what it reads of
+  the refusal's `data`, the fields beside the error object: the rejudge
+  takes the fresh plan an apply was refused with).
 - **Revalidate what changed** by naming it in `revalidate`; the paths are
   revalidated only once the call worked. Every action that writes a contest
   revalidates through `contestChanged(contestId)` from
@@ -389,8 +391,15 @@ What `ActionForm` keeps for every form, so a screen does not handle it:
 - **It works without JavaScript.** The form renders as a native POST to its
   server action, so one submitted before the page hydrates, or with no
   JavaScript at all, still reaches the action. An end-to-end test signs in
-  with JavaScript off (`e2e/admin.spec.ts`). A form that asks first is the
-  exception: its button waits for hydration, because the question needs it.
+  with JavaScript off (`e2e/admin.spec.ts`). There are two exceptions. A form
+  that asks first waits for hydration to enable its button, because the
+  question needs it. The rejudge form
+  (`app/(admin)/contests/[contestId]/rejudge/rejudge-form.tsx`) hands
+  `ActionForm` a client function that calls its action without the previous
+  state. React sends a server action the previous state on every call, and
+  a rejudge's plan of up to a thousand changes could pass Next's 1 MB
+  action body limit. That form posts nothing without JavaScript; a press
+  before hydration is replayed by React once the page hydrates.
 - **A destructive form asks first** through its `confirm` prop: a question,
   or a function of the data about to be sent. The question is the product's
   own dialog (`useConfirm` in

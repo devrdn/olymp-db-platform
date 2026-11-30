@@ -241,3 +241,84 @@ describe("PersonPicker, when a search fails", () => {
     expect(consoleError).toHaveBeenCalled();
   });
 });
+
+/**
+ * The rejudge screen's picker: the contest's own participants, by
+ * registration, each choice handed on and the field cleared for the next.
+ */
+describe("PersonPicker, choosing participants one after another", () => {
+  const contestId = "11111111-1111-1111-1111-111111111111";
+  const participant = {
+    registration_id: "44444444-4444-4444-4444-444444444444",
+    user_id: "22222222-2222-2222-2222-222222222222",
+    login: "ana",
+    full_name: "Ana Rusu",
+    status: "active",
+    total_score: 0,
+  };
+
+  function renderPicking() {
+    const onPick = vi.fn();
+    render(
+      <form>
+        <PersonPicker
+          id="rejudgeParticipant"
+          source="participants"
+          onPick={onPick}
+          contestId={contestId}
+          label={en.workspace.people.addOne.heading}
+          placeholder={en.workspace.people.picker.placeholder}
+          helpText={en.workspace.people.picker.helpText}
+          searchingText={en.workspace.people.picker.searching}
+          noResultsText={en.workspace.people.picker.noResults}
+          searchFailedText={en.workspace.people.picker.searchFailed}
+          changeText={en.workspace.people.picker.change}
+          selectedTemplate={en.workspace.people.picker.selected}
+        />
+      </form>,
+    );
+    return onPick;
+  }
+
+  test("searches the contest's participants from the first letters, and hands on the registration", async () => {
+    request.mockResolvedValue({ items: [participant], total: 1 });
+    const user = userEvent.setup();
+    const onPick = renderPicking();
+
+    await user.type(screen.getByRole("combobox"), "an");
+    await user.click(await screen.findByText("Ana Rusu"));
+
+    expect(request).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^/contests/${contestId}/participants\\?q=an&limit=\\d+$`)),
+      { credentials: "same-origin" },
+    );
+    expect(onPick).toHaveBeenCalledWith({ id: participant.registration_id, login: "ana", fullName: "Ana Rusu", email: "" });
+    // Cleared for the next one, with no hidden field of its own.
+    expect(screen.getByRole("combobox")).toHaveValue("");
+    expect(screen.queryByText("Selected: Ana Rusu (ana)")).toBeNull();
+    expect(document.querySelector('input[type="hidden"]')).toBeNull();
+  });
+});
+
+describe("PersonPicker, where a choice goes", () => {
+  // Checked by the compiler: `npm run typecheck` fails when either line compiles.
+  test("takes a field to hold the choice or a hand to pass each one to, never neither and never both", () => {
+    const common = {
+      id: "p",
+      contestId: "11111111-1111-1111-1111-111111111111",
+      label: "",
+      placeholder: "",
+      helpText: "",
+      searchingText: "",
+      noResultsText: "",
+      searchFailedText: "",
+      changeText: "",
+      selectedTemplate: "",
+    };
+    // @ts-expect-error A choice that goes nowhere.
+    const neither = <PersonPicker {...common} />;
+    // @ts-expect-error A choice held and handed on at once.
+    const both = <PersonPicker {...common} name="userId" onPick={() => {}} />;
+    expect([neither, both]).toHaveLength(2);
+  });
+});

@@ -5,12 +5,13 @@ import Link from "next/link";
 import { ActionButton, ActionForm, ActionOutcome } from "@/components/product/action-form";
 import { StateView } from "@/components/product/state-view";
 import { ScrollBox } from "@/components/ui/scroll-box";
+import { TABLE_HEAD, tableCell } from "@/components/ui/table";
 import { Tag } from "@/components/ui/tag";
 import { Tooltip } from "@/components/ui/tooltip";
 import { type Question } from "@/lib/api/content";
 import { answerable, untranslated } from "@/lib/api/content-terms";
 import type { Contest, Scoring } from "@/lib/api/contests";
-import { atVersion, NO_DRAFT } from "@/lib/api/contests-terms";
+import { atVersion, NO_DRAFT, showsPoints } from "@/lib/api/contests-terms";
 import type { Dictionary } from "@/lib/i18n/dictionary";
 import { fill } from "@/lib/i18n/fill";
 import { cn } from "@/lib/utils";
@@ -18,9 +19,7 @@ import { cn } from "@/lib/utils";
 import { ReloadWhenChanged } from "../reload-when-changed";
 import { addQuestionAction, deleteQuestionAction, reorderQuestionsAction } from "./actions";
 
-const HEAD =
-  "border-b border-line-2 px-(--row-px) py-2.5 font-mono text-label font-medium text-ink-3 uppercase";
-const CELL = "border-b border-line px-(--row-px) py-(--row-py) align-top";
+const CELL = tableCell("top");
 
 /**
  * The question list in contest order, with move controls rather than
@@ -45,7 +44,7 @@ export function QuestionList({
   dict: Dictionary;
 }) {
   const t = dict.workspace.questions;
-  const showPoints = scoring !== "icpc";
+  const showPoints = showsPoints(scoring);
 
   if (questions.length === 0) {
     return (
@@ -63,24 +62,24 @@ export function QuestionList({
         <table className="w-full min-w-3xl border-collapse text-left">
           <thead>
             <tr>
-              <th scope="col" className={cn(HEAD, "w-10 pr-0 text-right")}>
+              <th scope="col" className={cn(TABLE_HEAD, "w-10 pr-0 text-right")}>
                 {t.columns.ord}
               </th>
-              <th scope="col" className={HEAD}>
+              <th scope="col" className={TABLE_HEAD}>
                 {t.columns.question}
               </th>
-              <th scope="col" className={cn(HEAD, "w-36")}>
+              <th scope="col" className={cn(TABLE_HEAD, "w-36")}>
                 {t.columns.kind}
               </th>
               {showPoints ? (
-                <th scope="col" className={cn(HEAD, "w-20 text-right")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-20 text-right")}>
                   {t.columns.points}
                 </th>
               ) : null}
-              <th scope="col" className={cn(HEAD, "w-56")}>
+              <th scope="col" className={cn(TABLE_HEAD, "w-56")}>
                 {t.columns.state}
               </th>
-              <th scope="col" className={cn(HEAD, "w-32")}>
+              <th scope="col" className={cn(TABLE_HEAD, "w-32")}>
                 <span className="sr-only">{t.moveUp}</span>
               </th>
             </tr>

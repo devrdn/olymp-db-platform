@@ -98,7 +98,7 @@ describe("the feed as the API sends it", () => {
     const parsed = feedSchema.parse({
       items: [
         item("query", { id: 7, sql: "SELECT 1", sql_truncated: false, status: "running", duration_ms: null, row_count: null }, "a"),
-        item("answer", { id: REG, question_id: REG, question_ord: 2, attempt_no: 3, value: "42", correct: true, points_awarded: 5 }, "b"),
+        item("answer", { id: REG, question_id: REG, question_ord: 2, attempt_no: 3, value: "42", correct: true, points_awarded: 5, after_solve: false }, "b"),
         item("page_left", { away_ms: 61_000 }, "c"),
         item("paste", { target: "editor", chars: 812, text: "SELECT *" }, "d"),
         item("ip_changed", { from: "10.0.0.1", to: "10.0.0.2" }, "e"),
@@ -130,9 +130,27 @@ describe("the feed as the API sends it", () => {
     expect(parsed.items[3].detail).toMatchObject({ type: "paste", chars: 812, count: 1 });
     expect(parsed.items[9].detail).toMatchObject({ type: "paste", target: "notes", count: 4 });
     expect(parsed.items[0].detail).toMatchObject({ type: "query", id: 7, status: "running", durationMs: null });
-    expect(parsed.items[1].detail).toMatchObject({ type: "answer", questionOrd: 2, correct: true });
+    expect(parsed.items[1].detail).toMatchObject({ type: "answer", questionOrd: 2, correct: true, afterSolve: false });
     expect(parsed.items[5].detail).toMatchObject({ otherIp: "10.0.0.9", userAgent: "Firefox" });
     expect(parsed.items[6].detail).toMatchObject({ from: "Query 1", to: "Suspects" });
+  });
+
+  test("reads an answer a rejudge found after the pair's solve", () => {
+    const parsed = feedSchema.parse({
+      items: [
+        item("answer", { question_ord: 2, attempt_no: 4, value: "42", correct: false, points_awarded: 0, after_solve: true }, "a"),
+      ],
+      more: false,
+    });
+
+    expect(parsed.items[0].detail).toMatchObject({ type: "answer", attemptNo: 4, afterSolve: true });
+
+    // The API always says; an answer that does not is kept as an item whose data could not be read.
+    const unsaid = feedSchema.parse({
+      items: [item("answer", { question_ord: 2, attempt_no: 4, value: "42", correct: false, points_awarded: 0 }, "b")],
+      more: false,
+    });
+    expect(unsaid.items[0].detail).toEqual({ type: "none" });
   });
 
   test("keeps an item whose kind or data it cannot read", () => {

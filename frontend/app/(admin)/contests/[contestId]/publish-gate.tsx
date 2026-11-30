@@ -1,3 +1,4 @@
+import { TABLE_HEAD, tableCell } from "@/components/ui/table";
 import { Tag } from "@/components/ui/tag";
 import { ScrollBox } from "@/components/ui/scroll-box";
 import type { CellState, PublishGate } from "@/lib/api/publish-gate";
@@ -6,9 +7,7 @@ import { fill } from "@/lib/i18n/fill";
 import { cn } from "@/lib/utils";
 import { labelFor } from "@/lib/i18n/label";
 
-const HEAD =
-  "border-b border-line-2 px-(--row-px) py-2.5 font-mono text-label font-medium text-ink-3 uppercase";
-const CELL = "border-b border-line px-(--row-px) py-(--row-py)";
+const CELL = tableCell("middle");
 
 /**
  * What is missing before publishing. The gate answers 200 with every problem at
@@ -68,16 +67,16 @@ export function PublishGateReport({
           <table className="w-full min-w-md border-collapse text-left">
             <thead>
               <tr>
-                <th scope="col" className={cn(HEAD, "w-24")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-24")}>
                   {t.columns.language}
                 </th>
-                <th scope="col" className={HEAD}>
+                <th scope="col" className={TABLE_HEAD}>
                   {t.columns.title}
                 </th>
-                <th scope="col" className={HEAD}>
+                <th scope="col" className={TABLE_HEAD}>
                   {t.columns.story}
                 </th>
-                <th scope="col" className={HEAD}>
+                <th scope="col" className={TABLE_HEAD}>
                   {t.columns.questions}
                 </th>
               </tr>

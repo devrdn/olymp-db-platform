@@ -25,6 +25,8 @@ export type Failure = {
    * names the table or row at fault.
    */
   detail?: string;
+  /** What else the refusal carries beside its error object, unread (`ApiError.data`). */
+  data?: Record<string, unknown>;
 };
 
 export type Outcome<T> = { ok: true; value: T } | ({ ok: false } & Failure);
@@ -127,5 +129,6 @@ function failureOf(error: unknown): Failure {
   if (error.position !== undefined) failure.position = error.position;
   if (error.retryAfterSeconds !== undefined) failure.retryAfterSeconds = error.retryAfterSeconds;
   if (error.message !== "") failure.detail = error.message;
+  if (error.data !== undefined) failure.data = error.data;
   return failure;
 }

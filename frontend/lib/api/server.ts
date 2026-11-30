@@ -80,11 +80,13 @@ export async function serverOutcome<T>(
 }
 
 /**
- * What an action's own `failure` may read of a refusal: the code, and the
- * subject a sentence names. The request id and the API's message stay on the
- * server; the game builder, which shows the message, reads the outcome itself.
+ * What an action's own `failure` may read of a refusal: the code, the subject
+ * a sentence names, and the data the refusal carries, for the action to take
+ * what it reads (`Failure.data`). The request id and the API's message stay
+ * on the server; the game builder, which shows the message, reads the outcome
+ * itself.
  */
-export type ActionFailure = { code: string; subject?: string };
+export type ActionFailure = { code: string; subject?: string; data?: Record<string, unknown> };
 
 type ActionOptions<T, S, F> = {
   revalidate?: Revalidate<T>;
@@ -111,8 +113,9 @@ export async function serverAction<T, S extends object = ActionDone, F extends o
   if (!options.failure) return { code: result.code } as unknown as F;
 
   // A fresh object, so a projection that returns its argument whole still
-  // carries nothing but these two.
+  // carries nothing but these.
   const failure: ActionFailure = { code: result.code };
   if (result.subject !== undefined) failure.subject = result.subject;
+  if (result.data !== undefined) failure.data = result.data;
   return options.failure(failure);
 }

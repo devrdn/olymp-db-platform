@@ -59,6 +59,7 @@ describe("one participant's record as the API sends it", () => {
               value: "42",
               correct: false,
               points_awarded: 0,
+              after_solve: false,
               submitted_at: "2026-09-20T10:20:00.000Z",
               queries: [wireQuery(1)],
               more_queries: 4,
@@ -78,6 +79,35 @@ describe("one participant's record as the API sends it", () => {
       moreQueries: 4,
     });
     expect(parsed.questions[0].attempts[0].queries[0]).toMatchObject({ id: 1, sql: "SELECT 1" });
+    expect(parsed.questions[0].attempts[0].afterSolve).toBe(false);
+  });
+
+  test("reads an attempt a rejudge found after the pair's solve", () => {
+    const attempt = {
+      id: ID,
+      question_ord: 2,
+      attempt_no: 3,
+      value: "42",
+      correct: false,
+      points_awarded: 0,
+      after_solve: true,
+      submitted_at: "2026-09-20T10:20:00.000Z",
+      queries: [],
+      more_queries: 0,
+    };
+    const parsed = answersSchema.parse({
+      truncated: false,
+      questions: [{ question_id: ID, question_ord: 2, attempts: [attempt] }],
+    });
+
+    expect(parsed.questions[0].attempts[0].afterSolve).toBe(true);
+
+    // The API always says, so an attempt that does not is a contract break.
+    const unsaid: Partial<typeof attempt> = { ...attempt };
+    delete unsaid.after_solve;
+    expect(() =>
+      answersSchema.parse({ truncated: false, questions: [{ question_id: ID, question_ord: 2, attempts: [unsaid] }] }),
+    ).toThrow();
   });
 
 });

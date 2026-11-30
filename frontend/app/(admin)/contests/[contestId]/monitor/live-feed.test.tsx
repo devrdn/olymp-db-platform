@@ -70,7 +70,7 @@ describe("what each line says", () => {
     renderFeed(
       state([
         withDetail("a", "query", { type: "query", id: 1, sql: "SELECT *\nFROM guests", sqlTruncated: false, status: "error", error: "no such table", durationMs: 4, rowCount: null }),
-        withDetail("b", "answer", { type: "answer", questionOrd: 2, attemptNo: 3, value: "42", correct: true, points: 5 }),
+        withDetail("b", "answer", { type: "answer", questionOrd: 2, attemptNo: 3, value: "42", correct: true, points: 5, afterSolve: false }),
         withDetail("c", "page_left", { type: "page_left", awayMs: 95_000 }),
         withDetail("d", "paste", { type: "paste", target: "editor", chars: 812, text: "SELECT", count: 1 }),
         withDetail("e", "ip_changed", { type: "ip_changed", from: "10.0.0.1", to: "10.0.0.2" }),
@@ -95,6 +95,19 @@ describe("what each line says", () => {
       "href",
       `/contests/${CONTEST}/monitor/a`,
     );
+  });
+
+  test("says an answer a rejudge found after the solve is not counted", () => {
+    const d = dict.workspace.monitor.feed.describe;
+    renderFeed(
+      state([
+        withDetail("a", "answer", { type: "answer", questionOrd: 2, attemptNo: 4, value: "42", correct: false, points: 0, afterSolve: true }),
+      ]),
+    );
+    const list = screen.getByRole("list", { name: dict.workspace.monitor.feed.heading });
+
+    expect(within(list).getByText(fill(d.answerAfterSolve, { n: "2", attempt: "4" }))).toBeInTheDocument();
+    expect(within(list).queryByText(fill(d.answerWrong, { n: "2", attempt: "4" }))).toBeNull();
   });
 
   /** Repeated identical pastes arrive folded; the line shows the count. */

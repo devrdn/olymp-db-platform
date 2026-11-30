@@ -3,11 +3,13 @@
 import { ActionButton, ActionForm, ActionOutcome } from "@/components/product/action-form";
 import { StateView } from "@/components/product/state-view";
 import { ScrollBox } from "@/components/ui/scroll-box";
+import { TABLE_HEAD, tableCell } from "@/components/ui/table";
 import { Tag } from "@/components/ui/tag";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { Question } from "@/components/ui/use-confirm";
 import type { Scoring } from "@/lib/api/contests";
+import { showsPoints } from "@/lib/api/contests-terms";
 import type { Manager, Participant } from "@/lib/api/people";
 import { removable, type RegistrationStatus } from "@/lib/api/people-terms";
 import { formatMoment } from "@/lib/format/datetime";
@@ -26,11 +28,9 @@ import {
   revokeManagerAction,
   type PeopleState,
 } from "./actions";
-import { PersonPicker } from "./person-picker";
+import { PersonPicker } from "../person-picker";
 
-const HEAD =
-  "border-b border-line-2 px-(--row-px) py-2.5 font-mono text-label font-medium text-ink-3 uppercase";
-const CELL = "border-b border-line px-(--row-px) py-(--row-py) align-middle";
+const CELL = tableCell("middle");
 
 const STATUS_TONE: Record<RegistrationStatus, "live" | "good" | "mute" | "bad"> = {
   registered: "mute",
@@ -66,13 +66,13 @@ export function ManagerPanel({
         <table className="w-full min-w-lg border-collapse text-left">
           <thead>
             <tr>
-              <th scope="col" className={HEAD}>
+              <th scope="col" className={TABLE_HEAD}>
                 {t.columns.person}
               </th>
-              <th scope="col" className={cn(HEAD, "w-32")}>
+              <th scope="col" className={cn(TABLE_HEAD, "w-32")}>
                 {t.columns.role}
               </th>
-              <th scope="col" className={cn(HEAD, "w-24")}>
+              <th scope="col" className={cn(TABLE_HEAD, "w-24")}>
                 <span className="sr-only">{t.managers.revoke}</span>
               </th>
             </tr>
@@ -177,7 +177,7 @@ export function ParticipantPanel({
   dict: Dictionary;
 }) {
   const t = dict.workspace.people;
-  const showScore = scoring !== "icpc";
+  const showScore = showsPoints(scoring);
   const untrusted =
     trustedDomainOnly && trustedDomain
       ? fill(t.participants.untrustedEmail, { domain: trustedDomain })
@@ -210,21 +210,21 @@ export function ParticipantPanel({
           <table className="w-full min-w-2xl border-collapse text-left">
             <thead>
               <tr>
-                <th scope="col" className={HEAD}>
+                <th scope="col" className={TABLE_HEAD}>
                   {t.columns.person}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-36")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-36")}>
                   {t.columns.state}
                 </th>
-                <th scope="col" className={cn(HEAD, "w-44")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-44")}>
                   {t.columns.started}
                 </th>
                 {showScore ? (
-                  <th scope="col" className={cn(HEAD, "w-20 text-right")}>
+                  <th scope="col" className={cn(TABLE_HEAD, "w-20 text-right")}>
                     {t.columns.score}
                   </th>
                 ) : null}
-                <th scope="col" className={cn(HEAD, "w-36")}>
+                <th scope="col" className={cn(TABLE_HEAD, "w-36")}>
                   <span className="sr-only">{t.participants.remove}</span>
                 </th>
               </tr>

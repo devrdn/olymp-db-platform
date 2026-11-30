@@ -11,6 +11,7 @@ import { Tag } from "@/components/ui/tag";
 import type { PlayDictionary } from "./dictionary";
 import type { LockedPlayQuestion, OpenPlayQuestion, PlayQuestion } from "@/lib/api/play";
 import type { Scoring } from "@/lib/api/contests";
+import { showsPoints } from "@/lib/api/contests-terms";
 import type { Locale } from "@/lib/i18n/config";
 import { cn } from "@/lib/utils";
 
@@ -277,7 +278,7 @@ function QuestionCard({
           {question.isBonus ? <Tag tone="good">{t.bonus}</Tag> : null}
           {/* ICPC never awards points (docs/ARCHITECTURE.md §6.1.1), so none
               are shown rather than a meaningless zero. */}
-          {scoring !== "icpc" ? (
+          {showsPoints(scoring) ? (
             <span className="font-mono text-label text-ink-3 uppercase">
               {fill((question.isBonus ? t.bonusPoints : t.points), { n: question.points })}
             </span>
@@ -471,12 +472,11 @@ function Verdict({
   const t = dict.participant.play.questions;
   // ICPC awards no points (`points_awarded` is always 0), so none are
   // announced. A bonus awards none itself either: it gives some back.
-  const correctText =
-    scoring === "icpc"
-      ? t.correctIcpc
-      : bonus !== undefined
-        ? fill(t.correctBonus, { n: bonus })
-        : fill(t.correct, { n: points });
+  const correctText = showsPoints(scoring)
+    ? bonus !== undefined
+      ? fill(t.correctBonus, { n: bonus })
+      : fill(t.correct, { n: points })
+    : t.correctIcpc;
   return (
     <p role="status" className={cn("text-small", correct ? "text-good" : "text-ink-2")}>
       {correct ? correctText : t.incorrect}

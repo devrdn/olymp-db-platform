@@ -3,6 +3,7 @@ import Link from "next/link";
 import { StateView } from "@/components/product/state-view";
 import { buttonVariants } from "@/components/ui/button";
 import { ScrollBox } from "@/components/ui/scroll-box";
+import { TABLE_HEAD, tableCell } from "@/components/ui/table";
 import {
   AUDIT_PAGE,
   blockedProblems,
@@ -24,9 +25,7 @@ import { labelFor } from "@/lib/i18n/label";
  * folds under the moment (SPEC.md §5).
  */
 
-const HEAD =
-  "border-b border-line-2 px-(--row-px) py-2.5 font-mono text-label font-medium text-ink-3 uppercase";
-const CELL = "border-b border-line px-(--row-px) py-(--row-py) align-baseline";
+const CELL = tableCell();
 
 /** Changed fields named before the rest are counted. */
 const NAMED_FIELDS = 3;
@@ -84,19 +83,19 @@ export function AuditTrailRegister({
         <table className="w-full border-collapse text-left max-narrow:[--row-px:--spacing(2)] wide:min-w-3xl">
           <thead>
             <tr>
-              <th scope="col" className={cn(HEAD, "w-44 max-narrow:w-auto")}>
+              <th scope="col" className={cn(TABLE_HEAD, "w-44 max-narrow:w-auto")}>
                 {t.columns.when}
               </th>
-              <th scope="col" className={cn(HEAD, "w-40 max-narrow:hidden")}>
+              <th scope="col" className={cn(TABLE_HEAD, "w-40 max-narrow:hidden")}>
                 {t.columns.who}
               </th>
-              <th scope="col" className={HEAD}>
+              <th scope="col" className={TABLE_HEAD}>
                 {t.columns.what}
               </th>
-              <th scope="col" className={cn(HEAD, "w-56 max-wide:hidden")}>
+              <th scope="col" className={cn(TABLE_HEAD, "w-56 max-wide:hidden")}>
                 {t.columns.about}
               </th>
-              <th scope="col" className={cn(HEAD, "w-32 max-wide:hidden")}>
+              <th scope="col" className={cn(TABLE_HEAD, "w-32 max-wide:hidden")}>
                 {t.columns.where}
               </th>
             </tr>

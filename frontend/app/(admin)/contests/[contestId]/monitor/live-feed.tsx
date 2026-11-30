@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { QUERY_TONE } from "@/components/product/query-row";
 import { buttonVariants } from "@/components/ui/button";
+import { ToggleChip } from "@/components/ui/toggle-chip";
 import type { FeedItem } from "@/lib/api/monitor";
 import { readableDuration } from "@/lib/format/bytes";
 import { formatMoment, formatSeconds } from "@/lib/format/datetime";
@@ -170,13 +171,13 @@ export function LiveFeed({
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div role="group" aria-label={t.feed.kindsLabel} className="flex flex-wrap gap-1.5">
-        <FilterChip pressed={kinds.length === 0} onClick={() => onKinds([])}>
+        <ToggleChip pressed={kinds.length === 0} onClick={() => onKinds([])}>
           {t.feed.all}
-        </FilterChip>
+        </ToggleChip>
         {GROUPS.map((group) => (
-          <FilterChip key={group} pressed={groupOn(group)} onClick={() => toggle(group)}>
+          <ToggleChip key={group} pressed={groupOn(group)} onClick={() => toggle(group)}>
             {t.feed.groups[group]}
-          </FilterChip>
+          </ToggleChip>
         ))}
       </div>
 
@@ -263,30 +264,6 @@ const JUMP = cn(
   "absolute bottom-3 left-1/2 -translate-x-1/2 bg-bg whitespace-nowrap",
 );
 
-function FilterChip({
-  pressed,
-  onClick,
-  children,
-}: {
-  pressed: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      onClick={onClick}
-      className={cn(
-        "rounded-full border px-2.5 py-0.5 font-mono text-label uppercase transition-colors duration-(--t-input) ease-standard",
-        pressed ? "border-cta bg-cta text-cta-fg" : "border-edge text-ink-2 hover:border-ink-2 hover:text-ink",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
 /** Time of day to the second, from `lib/format` so the zone rule lives once. */
 export function clock(iso: string, locale: string): string {
   return formatSeconds(iso, { locale });
@@ -368,12 +345,18 @@ function Detail({ item, t, quiet }: { item: FeedItem; t: MonitorDict; quiet: boo
         </p>
       );
     }
-    case "answer":
+    case "answer": {
+      const [tone, sentence] = detail.afterSolve
+        ? ["text-ink-3", d.answerAfterSolve]
+        : detail.correct
+          ? ["text-good", d.answerCorrect]
+          : ["text-bad", d.answerWrong];
       return (
-        <p className={cn(line, detail.correct ? "text-good" : "text-bad")} title={detail.value}>
-          {fill(detail.correct ? d.answerCorrect : d.answerWrong, { n: detail.questionOrd, attempt: detail.attemptNo })}
+        <p className={cn(line, tone)} title={detail.value}>
+          {fill(sentence, { n: detail.questionOrd, attempt: detail.attemptNo })}
         </p>
       );
+    }
     case "page_left":
       return <p className={line}>{fill(d.pageLeft, { duration: readableDuration(detail.awayMs / 1000) })}</p>;
     case "paste": {
