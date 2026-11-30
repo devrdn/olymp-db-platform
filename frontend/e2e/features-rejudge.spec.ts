@@ -91,6 +91,15 @@ async function expectChange(
   await expect(await cellUnder(table, row, "Total")).toHaveText(change.total);
 }
 
+/** A participant's row in the rejudge's participants table, found by its checkbox. */
+function participantRow(main: Locator, account: Account): Locator {
+  // Rooted at the page, as in `expectChange`.
+  return main
+    .getByRole("group", { name: "Participants" })
+    .getByRole("listitem")
+    .filter({ has: main.page().getByRole("checkbox", { name: nameOf(account), exact: true }) });
+}
+
 /** Applies the plan on screen and opens the standings from the summary. */
 async function applyAndOpenStandings(main: Locator): Promise<Locator> {
   await main.getByRole("button", { name: "Apply rejudge" }).click();
@@ -192,6 +201,32 @@ test("a rejudge that takes a solve away lists the loser first and waits for the 
       after: "correct 20",
       total: "0 → 20",
     });
+    // The plan's changes reach the table's rows by registration.
+    await expect(participantRow(main, heidi).getByText("loses", { exact: true })).toBeVisible();
+    await expect(participantRow(main, ivan).getByText("gains", { exact: true })).toBeVisible();
+
+    // A preview of the ticked rows alone lists only what they change.
+    const ivansTick = participantRow(main, ivan).getByRole("checkbox");
+    await ivansTick.click();
+    await expect(ivansTick).not.toBeChecked();
+    await expect(main.getByText(/^The choice changed since this preview\./)).toBeVisible();
+    await main.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(groups).toHaveCount(1);
+    await expect(groups.first()).toHaveAccessibleName("Losing: 1 participant");
+    await expectChange(main, "Losing: 1 participant", heidi, {
+      before: "correct 20",
+      after: "wrong 0",
+      total: "20 → 0",
+    });
+    await expect(participantRow(main, heidi).getByText("loses", { exact: true })).toBeVisible();
+    await expect(participantRow(main, ivan).getByText("gains", { exact: true })).toHaveCount(0);
+
+    // Everyone again, previewed again, before the apply.
+    await ivansTick.click();
+    await expect(main.getByText(/^Everyone is ticked: /)).toBeVisible();
+    await main.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(groups).toHaveCount(2);
+    await expect(participantRow(main, ivan).getByText("gains", { exact: true })).toBeVisible();
 
     const apply = main.getByRole("button", { name: "Apply rejudge" });
     const accept = main.getByRole("checkbox", { name: "I understand that 1 participant will lose points or a solve" });
